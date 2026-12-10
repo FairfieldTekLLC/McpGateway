@@ -1,0 +1,99 @@
+@model GrantPageViewModel
+
+<h2>Tool grants</h2>
+@if (TempData["Message"] is string message)
+{
+    <p role="status">@message</p>
+}
+
+@{
+    // Labels must be unique so a typed label maps back to exactly one object id.
+    var duplicateLabels = Model.Principals
+        .GroupBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
+        .Where(g => g.Count() > 1)
+        .Select(g => g.Key)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    var principalOptions = Model.Principals
+        .Select(p => new
+        {
+            Id = p.ObjectId,
+            Label = duplicateLabels.Contains(p.DisplayName)
+                ? $"{p.DisplayName} [{p.ObjectId}]"
+                : p.DisplayName
+        })
+        .ToList();
+
+    var selectedLabel = principalOptions
+        .FirstOrDefault(p => string.Equals(
+            p.Id,
+            Model.SelectedPrincipalObjectId,
+            StringComparison.OrdinalIgnoreCase))
+        ?.Label;
+}
+
+<form asp-action="Search" method="post" id="principalSearchForm">
+    @Html.AntiForgeryToken()
+    <label for="principalSearch">Principal</label>
+    <input id="principalSearch"
+           type="search"
+           list="principalOptions"
+           autocomplete="off"
+           value="@selectedLabel"
+           data-search-url="@Url.Action("SearchPrincipals", "Grants")"
+           placeholder="Type a name or email..."/>
+    <datalist id="principalOptions">
+        @foreach (var p in principalOptions)
+        {
+            <option value="@p.Label" data-id="@p.Id"></option>
+        }
+    </datalist>
+
+    <input type="hidden" name="PrincipalObjectId" id="principalId" value="@Model.SelectedPrincipalObjectId"/>
+
+    <button type="submit">Search</button>
+</form>
+
+@if (!string.IsNullOrWhiteSpace(Model.SelectedPrincipalObjectId))
+{
+    <h3>Grants for @Model.SelectedPrincipalLabel</h3>
+
+    <form asp-action="Save" method="post" id="grantBulkForm">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="PrincipalObjectId" value="@Model.SelectedPrincipalObjectId"/>
+
+        <p>
+            <button type="submit" formaction="@Url.Action("SelectAll", "Grants")">Select all</button>
+            <button type="submit" formaction="@Url.Action("UnselectAll", "Grants")">Unselect all</button>
+            <button type="submit">Save changes</button>
+        </p>
+
+        <div class="grant-table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>Tool</th>
+                    <th>Allowed</th>
+                </tr>
+                </thead>
+                <tbody>
+                @for (var i = 0; i < Model.BulkInput.Tools.Count; i++)
+                {
+                    <tr>
+                        <td>
+                            @Model.BulkInput.Tools[i].Tool
+                            <input type="hidden" name="Tools[@i].McpToolId" value="@Model.BulkInput.Tools[i].McpToolId"/>
+                            <input type="hidden" name="Tools[@i].Tool" value="@Model.BulkInput.Tools[i].Tool"/>
+                        </td>
+                        <td>
+                            <input type="checkbox" name="Tools[@i].Allowed" value="true" @(Model.BulkInput.Tools[i].Allowed ? "checked" : null)/>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+
+            </form>
+        }
+

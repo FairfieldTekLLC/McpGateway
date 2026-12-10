@@ -1,0 +1,500 @@
+@model HQ.MCPGateway.Models.HomeDashboardViewModel
+@{
+    ViewData["Title"] = "Security Dashboard";
+    var maxTop = Model.TopUsers.Count == 0 ? 1 : Model.TopUsers.Max(x => x.Count);
+    var points = Model.CallVolumePoints;
+    var maxCalls = points.Count == 0 ? 1 : Math.Max(1, points.Max(p => p.Count));
+    var chartWidth = 360.0;
+    var chartHeight = 150.0;
+    var xStart = 10.0;
+    var xEnd = 350.0;
+    var yTop = 16.0;
+    var yBottom = 118.0;
+
+    var pointString = string.Join(" ", points.Select((p, i) =>
+    {
+        var x = points.Count <= 1 ? xStart : xStart + ((xEnd - xStart) * i / (points.Count - 1));
+        var y = yBottom - ((p.Count / (double)maxCalls) * (yBottom - yTop));
+        return $"{x:F1},{y:F1}";
+    }));
+
+    string Initials(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return "?";
+        var parts = label.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 1) return parts[0].Length >= 2 ? parts[0][..2].ToUpperInvariant() : parts[0].ToUpperInvariant();
+        return string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
+    }
+
+    string RelativeTime(DateTimeOffset t)
+    {
+        var d = DateTimeOffset.UtcNow - t;
+        if (d.TotalMinutes < 1) return "just now";
+        if (d.TotalHours < 1) return $"{(int)d.TotalMinutes}m ago";
+        if (d.TotalDays < 1) return $"{(int)d.TotalHours}h ago";
+        return $"{(int)d.TotalDays}d ago";
+    }
+}
+
+<section class="secdash" id="securityDashboard" data-api-url="@Url.Action("Dashboard", "Home")" data-refresh-seconds="20">
+    <div class="secdash-main">
+        <form class="secdash-topbar" method="get" asp-controller="Home" asp-action="Index">
+            <input class="secdash-search" name="q" value="@Model.SearchQuery" type="text" placeholder="Search MCP servers, users, violations..." />
+            <div class="secdash-actions">
+                <button class="secdash-btn" type="button">Last 7 Days</button>
+                <button class="secdash-btn" type="submit">Apply Filter</button>
+            </div>
+        </form>
+
+        <h2 class="secdash-title">Security Operations</h2>
+        <p class="secdash-subtitle">Activity metrics and monitoring</p>
+
+        <div class="secdash-cards">
+            <article class="secdash-card">
+                <h3>Active MCP Connections</h3>
+                <p class="muted">Current active users: <strong id="dashActiveConnections">@Model.ActiveMcpConnections</strong></p>
+
+                @if (Model.TopUsers.Count == 0)
+                {
+                    <p class="muted">No activity yet.</p>
+                }
+                else
+                {
+                    @for (var i = 0; i < Model.TopUsers.Count; i++)
+                    {
+                        var u = Model.TopUsers[i];
+                        var width = maxTop <= 0 ? 0 : (int)Math.Round((u.Count / (double)maxTop) * 100);
+                        var color = i % 4 == 0
+                            ? "#21c45d"
+                            : (i % 4 == 1
+                                ? "#f59e0b"
+                                : (i % 4 == 2 ? "#22c55e" : "#ef4444"));
+                        <div class="bar-row" data-role="top-user-row" data-user-subject="@u.Subject">
+                            <span title="@u.DisplayName">@Initials(u.DisplayName)</span>
+                            <div class="bar"><i style="width:@width%;background:@color"></i></div>
+                            <b>@u.Count</b>
+                        </div>
+                    }
+                }
+            </article>
+
+            <article class="secdash-card">
+                <h3>MCP Call Volume</h3>
+                <p class="muted">Today: <span id="dashCallsToday">@Model.CallsToday</span></p>
+                <svg class="linechart" id="dashLineChart" viewBox="0 0 @chartWidth @chartHeight" preserveAspectRatio="none" aria-hidden="true">
+                    <polyline id="dashLineChartPolyline" points="@pointString"
+                              fill="none" stroke="#22b5f0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                    @for (var i = 0; i < points.Count; i++)
+                    {
+                        var x = points.Count <= 1 ? xStart : xStart + ((xEnd - xStart) * i / (points.Count - 1));
+                        var y = yBottom - ((points[i].Count / (double)maxCalls) * (yBottom - yTop));
+                        <circle cx="@x.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)"
+                                cy="@y.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)"
+                                r="3" fill="#22b5f0"></circle>
+                    }
+                </svg>
+                @{
+                    var peak = points.OrderByDescending(p => p.Count).FirstOrDefault();
+                }
+                <p class="muted" id="dashPeakLabel">Peak: @(peak?.Count ?? 0) calls at @((peak is null ? "n/a" : $"{peak.Hour:00}:00"))</p>
+            </article>
+
+            <article class="secdash-card">
+                <h3>Policy Violations</h3>
+                <div class="donut-wrap">
+                    <div class="donut">
+                        <strong id="dashViolationsTotal">@Model.PolicyViolationsTotal</strong>
+                        <small>Total</small>
+                    </div>
+                </div>
+                <ul class="violations">
+                    <li><span>Blocked Tools</span><button type="button" class="link-count" id="dashBlockedToolsBtn"><b id="dashBlockedTools">@Model.BlockedTools</b></button></li>
+                    <li><span>Unauthorized Servers</span><b id="dashUnauthorizedServers">@Model.UnauthorizedServers</b></li>
+                    <li><span>OAuth Refresh Failures</span><b id="dashOverprivilegedAccess">@Model.OverprivilegedAccess</b></li>
+                </ul>
+            </article>
+        </div>
+
+        <div class="secdash-tabs" role="tablist" aria-label="Activity panels">
+            <button type="button" class="secdash-tab is-active" id="tabRecentActivityBtn" data-tab="recent" role="tab" aria-selected="true">Recent MCP Activity Log</button>
+            <button type="button" class="secdash-tab" id="tabBlockedToolsBtn" data-tab="blocked" role="tab" aria-selected="false">Blocked Tool Calls</button>
+        </div>
+
+        <article class="secdash-card table-card tab-panel" id="recentActivityPanel" role="tabpanel" aria-labelledby="tabRecentActivityBtn">
+            <h3>Recent MCP Activity Log</h3>
+            <p class="muted">Real-time monitoring of all MCP connections</p>
+
+            <table>
+                <thead>
+                <tr>
+                    <th>Timestamp</th><th>User</th><th>MCP Server</th><th>Tool</th><th>Action</th><th>Risk</th><th>Status</th>
+                </tr>
+                </thead>
+                <tbody id="dashRecentActivityBody">
+                @if (Model.RecentActivity.Count == 0)
+                {
+                    <tr><td colspan="7" class="muted">No recent activity found.</td></tr>
+                }
+                else
+                {
+                    foreach (var row in Model.RecentActivity)
+                    {
+                        var lowRisk = string.Equals(row.Risk, "low", StringComparison.OrdinalIgnoreCase);
+                        var allowed = string.Equals(row.Status, "allowed", StringComparison.OrdinalIgnoreCase);
+                        <tr>
+                            <td>@RelativeTime(row.Timestamp)</td>
+                            <td>@row.UserLabel</td>
+                            <td>@row.ServerLabel</td>
+                            <td>@row.ToolLabel</td>
+                            <td>@row.Action</td>
+                            <td class="@(lowRisk ? "risk-low" : "risk-high")">@row.Risk</td>
+                            <td><span class="@(allowed ? "status-ok" : "status-bad")">@row.Status</span></td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </article>
+
+        <article class="secdash-card table-card tab-panel" id="blockedToolsPanel" hidden role="tabpanel" aria-labelledby="tabBlockedToolsBtn">
+            <h3>Blocked Tool Calls</h3>
+            <p class="muted">Latest blocked tool invocations with caller and tool details</p>
+
+            <table>
+                <thead>
+                <tr>
+                    <th>Timestamp</th><th>User</th><th>MCP Server</th><th>Tool</th><th>Action</th><th>Error</th>
+                </tr>
+                </thead>
+                <tbody id="blockedToolsBody">
+                    <tr><td colspan="6" class="muted">Click Blocked Tools count to load records.</td></tr>
+                </tbody>
+            </table>
+        </article>
+    </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+(function () {
+    var root = document.getElementById('securityDashboard');
+    if (!root) return;
+
+    var apiUrl = root.getAttribute('data-api-url');
+    if (!apiUrl) return;
+
+    var refreshSeconds = parseInt(root.getAttribute('data-refresh-seconds') || '20', 10);
+    if (isNaN(refreshSeconds) || refreshSeconds < 15) refreshSeconds = 15;
+    if (refreshSeconds > 30) refreshSeconds = 30;
+
+    var searchInput = document.querySelector('.secdash-search');
+    var blockedToolsBtn = document.getElementById('dashBlockedToolsBtn');
+    var blockedToolsPanel = document.getElementById('blockedToolsPanel');
+    var blockedToolsBody = document.getElementById('blockedToolsBody');
+    var recentActivityPanel = document.getElementById('recentActivityPanel');
+    var tabRecentActivityBtn = document.getElementById('tabRecentActivityBtn');
+    var tabBlockedToolsBtn = document.getElementById('tabBlockedToolsBtn');
+
+    function setText(id, value) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = value;
+    }
+
+    function escapeHtml(input) {
+        return String(input)
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+            .replaceAll("'", '&#39;');
+    }
+
+    function relativeTime(iso) {
+        var t = new Date(iso);
+        var now = new Date();
+        var diffMs = now - t;
+        var min = Math.floor(diffMs / 60000);
+        if (min < 1) return 'just now';
+        if (min < 60) return min + 'm ago';
+        var h = Math.floor(min / 60);
+        if (h < 24) return h + 'h ago';
+        var d = Math.floor(h / 24);
+        return d + 'd ago';
+    }
+
+    function renderChart(points) {
+        var poly = document.getElementById('dashLineChartPolyline');
+        var svg = document.getElementById('dashLineChart');
+        if (!poly || !svg || !Array.isArray(points) || points.length === 0) return;
+
+        var xStart = 10, xEnd = 350, yTop = 16, yBottom = 118;
+        var maxCalls = 1;
+        for (var i = 0; i < points.length; i++) {
+            if ((points[i].count || 0) > maxCalls) maxCalls = points[i].count || 0;
+        }
+
+        var coords = [];
+        for (var p = 0; p < points.length; p++) {
+            var x = points.length <= 1 ? xStart : xStart + ((xEnd - xStart) * p / (points.length - 1));
+            var y = yBottom - (((points[p].count || 0) / maxCalls) * (yBottom - yTop));
+            coords.push(x.toFixed(1) + ',' + y.toFixed(1));
+        }
+
+        poly.setAttribute('points', coords.join(' '));
+
+        var oldDots = svg.querySelectorAll('circle[data-dynamic="1"]');
+        oldDots.forEach(function (d) { d.remove(); });
+
+        for (var c = 0; c < points.length; c++) {
+            var x2 = points.length <= 1 ? xStart : xStart + ((xEnd - xStart) * c / (points.length - 1));
+            var y2 = yBottom - (((points[c].count || 0) / maxCalls) * (yBottom - yTop));
+            var dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            dot.setAttribute('cx', x2.toFixed(1));
+            dot.setAttribute('cy', y2.toFixed(1));
+            dot.setAttribute('r', '3');
+            dot.setAttribute('fill', '#22b5f0');
+            dot.setAttribute('data-dynamic', '1');
+            svg.appendChild(dot);
+        }
+
+        var peak = points.slice().sort(function (a, b) { return (b.count || 0) - (a.count || 0); })[0];
+        var peakLabel = peak ? ('Peak: ' + (peak.count || 0) + ' calls at ' + String(peak.hour || 0).padStart(2, '0') + ':00') : 'Peak: 0 calls at n/a';
+        setText('dashPeakLabel', peakLabel);
+    }
+
+    function renderActivity(rows) {
+        var body = document.getElementById('dashRecentActivityBody');
+        if (!body) return;
+
+        if (!Array.isArray(rows) || rows.length === 0) {
+            body.innerHTML = '<tr><td colspan="7" class="muted">No recent activity found.</td></tr>';
+            return;
+        }
+
+        var html = rows.map(function (r) {
+            var lowRisk = String(r.risk || '').toLowerCase() === 'low';
+            var allowed = String(r.status || '').toLowerCase() === 'allowed';
+            return '<tr>' +
+                '<td>' + escapeHtml(relativeTime(r.timestamp)) + '</td>' +
+                '<td>' + escapeHtml(r.userLabel || 'Unknown') + '</td>' +
+                '<td>' + escapeHtml(r.serverLabel || 'Unknown Server') + '</td>' +
+                '<td>' + escapeHtml(r.toolLabel || '(n/a)') + '</td>' +
+                '<td>' + escapeHtml(r.action || 'Event') + '</td>' +
+                '<td class="' + (lowRisk ? 'risk-low' : 'risk-high') + '">' + escapeHtml(r.risk || 'low') + '</td>' +
+                '<td><span class="' + (allowed ? 'status-ok' : 'status-bad') + '">' + escapeHtml(r.status || 'allowed') + '</span></td>' +
+                '</tr>';
+        }).join('');
+
+        body.innerHTML = html;
+    }
+
+    function renderTopUsers(users) {
+        if (!Array.isArray(users) || users.length === 0) return;
+
+        var rows = document.querySelectorAll('[data-role="top-user-row"]');
+        if (!rows.length) return;
+
+        var max = 1;
+        users.forEach(function (u) { if ((u.count || 0) > max) max = u.count || 0; });
+
+        for (var i = 0; i < rows.length; i++) {
+            var row = rows[i];
+            var user = users[i];
+            if (!user) continue;
+
+            var badge = row.querySelector('span');
+            var bar = row.querySelector('i');
+            var count = row.querySelector('b');
+
+            if (badge) {
+                var label = user.displayName || user.subject || '?';
+                badge.title = label;
+                var parts = label.trim().split(/\s+/).filter(Boolean);
+                var initials = parts.length <= 1
+                    ? (parts[0] || '?').slice(0, 2).toUpperCase()
+                    : (parts[0][0] + parts[1][0]).toUpperCase();
+                badge.textContent = initials;
+            }
+            if (bar) {
+                var width = Math.round(((user.count || 0) / max) * 100);
+                bar.style.width = width + '%';
+            }
+            if (count) count.textContent = String(user.count || 0);
+        }
+    }
+
+    function applyDashboardUpdate(data) {
+        if (!data) return;
+
+        setText('dashActiveConnections', String(data.activeMcpConnections ?? 0));
+        setText('dashCallsToday', String(data.callsToday ?? 0));
+        setText('dashViolationsTotal', String(data.policyViolationsTotal ?? 0));
+        setText('dashBlockedTools', String(data.blockedTools ?? 0));
+        setText('dashUnauthorizedServers', String(data.unauthorizedServers ?? 0));
+        setText('dashOverprivilegedAccess', String(data.overprivilegedAccess ?? 0));
+
+        renderChart(data.callVolumePoints || []);
+        renderActivity(data.recentActivity || []);
+        renderTopUsers(data.topUsers || []);
+
+        if (blockedToolsPanel && !blockedToolsPanel.hidden) {
+            loadBlockedToolsGrid();
+        }
+    }
+
+    async function refreshDashboard() {
+        try {
+            var url = apiUrl;
+            var q = searchInput ? searchInput.value.trim() : '';
+            if (q) {
+                url += (url.indexOf('?') >= 0 ? '&' : '?') + 'q=' + encodeURIComponent(q);
+            }
+
+            var res = await fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+
+            var data = await res.json();
+            applyDashboardUpdate(data);
+        } catch {
+            // keep current data if refresh fails
+        }
+    }
+
+    var fallbackTimerId = null;
+
+    function ensureFallbackPolling() {
+        if (fallbackTimerId !== null) return;
+        fallbackTimerId = setInterval(refreshDashboard, refreshSeconds * 1000);
+    }
+
+    function showTab(tabName, updateHash) {
+        var normalized = tabName === 'blocked' ? 'blocked' : 'recent';
+        var showBlocked = normalized === 'blocked';
+
+        if (recentActivityPanel) recentActivityPanel.hidden = showBlocked;
+        if (blockedToolsPanel) blockedToolsPanel.hidden = !showBlocked;
+
+        if (tabRecentActivityBtn) {
+            tabRecentActivityBtn.classList.toggle('is-active', !showBlocked);
+            tabRecentActivityBtn.setAttribute('aria-selected', showBlocked ? 'false' : 'true');
+        }
+
+        if (tabBlockedToolsBtn) {
+            tabBlockedToolsBtn.classList.toggle('is-active', showBlocked);
+            tabBlockedToolsBtn.setAttribute('aria-selected', showBlocked ? 'true' : 'false');
+        }
+
+        if (updateHash !== false) {
+            window.location.hash = showBlocked ? '#blocked' : '#recent';
+        }
+    }
+
+    async function loadBlockedToolsGrid() {
+        if (!blockedToolsPanel || !blockedToolsBody) return;
+
+        showTab('blocked');
+        blockedToolsBody.innerHTML = '<tr><td colspan="6" class="muted">Loading...</td></tr>';
+
+        try {
+            var res = await fetch('/api/dashboard/blocked-tools?take=100', {
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            });
+
+            if (!res.ok) {
+                blockedToolsBody.innerHTML = '<tr><td colspan="6" class="muted">Failed to load blocked records.</td></tr>';
+                return;
+            }
+
+            var rows = await res.json();
+            if (!Array.isArray(rows) || rows.length === 0) {
+                blockedToolsBody.innerHTML = '<tr><td colspan="6" class="muted">No blocked tool records found.</td></tr>';
+                return;
+            }
+
+            blockedToolsBody.innerHTML = rows.map(function (r) {
+                return '<tr>' +
+                    '<td>' + escapeHtml(relativeTime(r.timestamp)) + '</td>' +
+                    '<td>' + escapeHtml(r.userLabel || 'Unknown') + '</td>' +
+                    '<td>' + escapeHtml(r.serverLabel || 'Unknown Server') + '</td>' +
+                    '<td>' + escapeHtml(r.toolLabel || '(n/a)') + '</td>' +
+                    '<td>' + escapeHtml(r.action || 'Tool Call') + '</td>' +
+                    '<td>' + escapeHtml(r.errorCode || 'DOWNSTREAM_FAILURE') + '</td>' +
+                    '</tr>';
+            }).join('');
+        } catch {
+            blockedToolsBody.innerHTML = '<tr><td colspan="6" class="muted">Failed to load blocked records.</td></tr>';
+        }
+    }
+
+    if (blockedToolsBtn) {
+        blockedToolsBtn.addEventListener('click', function () {
+            loadBlockedToolsGrid();
+        });
+    }
+
+    if (tabRecentActivityBtn) {
+        tabRecentActivityBtn.addEventListener('click', function () {
+            showTab('recent', true);
+        });
+    }
+
+    if (tabBlockedToolsBtn) {
+        tabBlockedToolsBtn.addEventListener('click', function () {
+            loadBlockedToolsGrid();
+        });
+    }
+
+    window.addEventListener('hashchange', function () {
+        var hashTab = (window.location.hash || '').replace('#', '').toLowerCase();
+        if (hashTab === 'blocked') {
+            loadBlockedToolsGrid();
+            return;
+        }
+        showTab('recent', false);
+    });
+
+    var initialTab = (window.location.hash || '').replace('#', '').toLowerCase();
+    if (initialTab === 'blocked') {
+        loadBlockedToolsGrid();
+    } else {
+        showTab('recent', false);
+    }
+
+    async function startSignalR() {
+        if (!window.signalR) {
+            await refreshDashboard();
+            ensureFallbackPolling();
+            return;
+        }
+
+        var connection = new signalR.HubConnectionBuilder()
+            .withUrl('/hubs/dashboard')
+            .withAutomaticReconnect()
+            .build();
+
+        connection.on('dashboard:update', function (payload) {
+            applyDashboardUpdate(payload);
+        });
+
+        try {
+            await connection.start();
+            await refreshDashboard();
+        } catch {
+            await refreshDashboard();
+            ensureFallbackPolling();
+            return;
+        }
+
+        connection.onreconnected(async function () {
+            await refreshDashboard();
+        });
+
+        connection.onclose(function () {
+            ensureFallbackPolling();
+        });
+    }
+
+    startSignalR();
+})();
+</script>

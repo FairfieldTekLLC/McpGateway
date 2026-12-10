@@ -1,0 +1,37 @@
+@model List<SecurityUser>
+
+<h2>Logged-in users</h2>
+
+<table>
+    <thead>
+    <tr>
+        <th>User</th>
+        <th>Email</th>
+        <th>Active</th>
+        <th>Gateway Admin</th>
+        <th>Last MCP Seen (UTC)</th>
+        <th>Last Web Seen (UTC)</th>
+        <th>Created (UTC)</th>
+    </tr>
+    </thead>
+    <tbody>
+    @foreach (var user in Model)
+    {
+        var userName = !string.IsNullOrWhiteSpace(user.DisplayName)
+            ? user.DisplayName
+            : !string.IsNullOrWhiteSpace(user.Email)
+                ? user.Email
+                : "Unknown user";
+
+        <tr>
+            <td>@userName</td>
+            <td>@user.Email</td>
+            <td>@(user.IsActive ? "Yes" : "No")</td>
+            <td>@(user.IsGatewayAdmin ? "Yes" : "No")</td>
+            <td>@(user.LastMcpSeenUtc?.ToString("u") ?? "-")</td>
+            <td>@(user.LastWebSeenUtc?.ToString("u") ?? "-")</td>
+            <td>@user.CreatedUtc.ToString("u")</td>
+        </tr>
+    }
+    </tbody>
+</table>

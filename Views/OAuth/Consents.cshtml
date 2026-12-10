@@ -1,0 +1,46 @@
+@model ConsentManagementViewModel
+
+<h2>Application consents</h2>
+
+@if (TempData["Message"] is string message)
+{
+    <p role="status">@message</p>
+}
+
+@if (Model.Grants.Count == 0)
+{
+    <p>No consent grants found for your account.</p>
+}
+else
+{
+    <table>
+        <thead>
+        <tr>
+            <th>Application</th>
+            <th>Client ID</th>
+            <th>Scope</th>
+            <th>Granted (UTC)</th>
+            <th>Status</th>
+            <th>Action</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var grant in Model.Grants)
+        {
+            <tr>
+                <td>@grant.ClientName</td>
+                <td><code>@grant.ClientId</code></td>
+                <td><code>@grant.Scope</code></td>
+                <td>@grant.GrantedUtc.UtcDateTime.ToString("u")</td>
+                <td>@(grant.IsExpired ? "Expired" : "Active")</td>
+                <td>
+                    <form asp-controller="OAuth" asp-action="RevokeConsent" method="post" data-confirm="Revoke this consent?">
+                        <input type="hidden" name="id" value="@grant.Id"/>
+                        <button type="submit">Revoke</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}

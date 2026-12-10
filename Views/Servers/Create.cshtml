@@ -1,0 +1,14 @@
+@model ServerEditorViewModel
+<h2>Register MCP server</h2>
+<form asp-action="Create" method="post">
+    <div asp-validation-summary="All"></div>
+    <label asp-for="Name"></label><input asp-for="Name" required/>
+    <label asp-for="Endpoint"></label><input asp-for="Endpoint" type="url" required size="65"/>
+    <label asp-for="Authentication"></label><select asp-for="Authentication" asp-items="Html.GetEnumSelectList<AuthenticationKind>()"></select>
+    <label asp-for="TokenEndpoint"></label><input asp-for="TokenEndpoint" size="65"/>
+    <label asp-for="ClientId"></label><input asp-for="ClientId"/>
+    <label asp-for="Scope"></label><input asp-for="Scope"/>
+    <label asp-for="CredentialSecretName">Credential environment variable name (development only, prefix MCPGATEWAY_SECRET_)</label><input asp-for="CredentialSecretName"/>
+    <label asp-for="HeaderName"></label><input asp-for="HeaderName"/>
+    <label><input asp-for="Enabled"/> Enabled</label><button type="submit">Register</button>
+</form>

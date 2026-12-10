@@ -1,0 +1,79 @@
+@model IEnumerable<McpServer>
+
+
+<div class="page-header">
+    <h2>Registered MCP servers</h2>
+    <a asp-action="Create" class="btn-linkish">Register server</a>
+</div>
+
+@if (TempData["Message"] is string message)
+{
+    <p role="status" class="status-message">@message</p>
+}
+
+@if (!Model.Any())
+{
+    <div class="empty-state">No servers are registered yet. Use <strong>Register server</strong> to add one.</div>
+}
+else
+{
+    <div class="servers-table">
+        <table>
+            <thead>
+            <tr>
+                <th>Name</th>
+                <th>Endpoint</th>
+                <th>Website</th>
+                <th>Authentication</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+            </thead>
+            <tbody>
+            @foreach (var s in Model)
+            {
+                var websiteUrl = s.Endpoint;
+                if (Uri.TryCreate(s.Endpoint, UriKind.Absolute, out var endpointUri))
+                    websiteUrl = endpointUri.GetLeftPart(UriPartial.Authority);
+
+                <tr>
+                    <td>
+                        <strong>@s.Name</strong>
+                    </td>
+                    <td class="endpoint">@s.Endpoint</td>
+                    <td>
+                        <a target="_blank" rel="noopener noreferrer" href="@websiteUrl">@websiteUrl</a>
+                    </td>
+                    <td>@s.Authentication</td>
+                    <td>
+                        <span class="pill @(s.Enabled ? "status-enabled" : "status-disabled")">
+                            @(s.Enabled ? "Enabled" : "Disabled")
+                        </span>
+                    </td>
+                    <td>
+                        <details class="actions-dropdown">
+                            <summary class="actions-summary">Actions</summary>
+                            <div class="actions-menu">
+                                <form asp-action="Edit" method="get">
+                                    <input type="hidden" name="id" value="@s.Id"/>
+                                    <button type="submit">Edit</button>
+                                </form>
+
+                                <form asp-action="Discover" method="post">
+                                    <input type="hidden" name="id" value="@s.Id"/>
+                                    <button type="submit">Discover tools</button>
+                                </form>
+
+                                <form asp-action="Delete" method="post" data-confirm="Delete this server and related tools/grants?">
+                                    <input type="hidden" name="id" value="@s.Id"/>
+                                    <button type="submit" class="danger">Delete</button>
+                                </form>
+                            </div>
+                        </details>
+                    </td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}

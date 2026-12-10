@@ -1,0 +1,44 @@
+@inject HQ.MCPGateway.Services.SecurityUserService SecurityUsers
+@using HQ.MCPGateway.Constants
+@{
+    var preferredTheme = User.Identity?.IsAuthenticated == true
+        ? await SecurityUsers.GetPreferredThemeAsync(User, CancellationToken.None)
+        : UiThemes.Light;
+    var isDark = string.Equals(preferredTheme, UiThemes.Dark, StringComparison.OrdinalIgnoreCase);
+}
+<!doctype html>
+<html lang="en" data-theme="@(isDark ? UiThemes.Dark : UiThemes.Light)">
+<head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HQ.MCPGateway</title>
+    <link rel="stylesheet" href="~/css/style.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/dashboard.css" asp-append-version="true" />
+</head>
+<body>
+<header>
+    <h1>HQ.MCPGateway</h1>
+    <div class="taskbar">
+        <nav class="taskbar-nav">
+            <a class="taskbar-link @(Context.Request.Path.Equals("/", StringComparison.OrdinalIgnoreCase) || Context.Request.Path.StartsWithSegments("/Home", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Home" asp-action="Index">Dashboard</a>
+            <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/Servers", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Servers" asp-action="Index">MCP Servers</a>
+            <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/Grants", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Grants" asp-action="Index">Tool Grants</a>
+            <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/oauth/consents", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="OAuth" asp-action="Consents">My Consents</a>
+            <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/SecurityUsers", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="SecurityUsers" asp-action="Index">Logged-in Users</a>
+        </nav>
+
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            <form class="theme-picker" asp-controller="UserPreferences" asp-action="Theme" method="post">
+                @Html.AntiForgeryToken()
+                <label for="theme">Theme</label>
+                <select id="theme" name="theme">
+                    <option value="@UiThemes.Light" selected="@(!isDark)">Light</option>
+                    <option value="@UiThemes.Dark" selected="@(isDark)">Dark</option>
+                </select>
+                <input type="hidden" name="returnUrl" value="@Context.Request.Path@Context.Request.QueryString" />
+            </form>
+        }
+    </div>
+</header><main>@RenderBody()</main>
+<script src="~/js/app.js" asp-append-version="true"></script>
+</body>
+</html>

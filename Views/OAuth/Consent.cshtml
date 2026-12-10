@@ -1,0 +1,26 @@
+@model HQ.MCPGateway.Models.ConsentViewModel
+@{
+    ViewData["Title"] = "Authorize application";
+}
+
+<h2>Authorize application</h2>
+
+<p><strong>@Model.ClientName</strong> is requesting access to your account.</p>
+
+<h4>Requested permissions</h4>
+<ul>
+    @foreach (var scope in Model.Scopes)
+    {
+        <li>@scope</li>
+    }
+</ul>
+
+<form method="post" asp-controller="OAuth" asp-action="Consent">
+    @foreach (var kv in Model.OriginalParameters)
+    {
+        <input type="hidden" name="originalParameters[@kv.Key]" value="@kv.Value" />
+    }
+
+    <button type="submit" name="decision" value="approve" class="btn btn-primary">Approve</button>
+    <button type="submit" name="decision" value="deny" class="btn btn-secondary">Deny</button>
+</form>
