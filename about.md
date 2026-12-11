@@ -48,7 +48,7 @@ The administration dashboard reports connection activity, calls, policy violatio
 
 ### Health and deployment
 
-The application exposes `/health/live` and `/health/ready` (the latter checks database readiness). It stores gateway data with EF Core and SQL Server and can apply migrations at startup under a SQL application lock, or leave migrations to the deployment process. Data Protection keys are persisted to a configurable filesystem location and protected by a configured certificate. Entra application credentials can use a certificate when available or a client secret fallback.
+Data Protection keys are persisted to a configurable filesystem location and protected by a certificate stored in the database. Entra application credentials can use a database-stored certificate when available or a client secret fallback. Only the SQL connection string is kept in `appsettings.json`; other settings live in `dbo.AppSettings`.
 
 ## Technology
 
@@ -56,6 +56,6 @@ The application exposes `/health/live` and `/health/ready` (the latter checks da
 
 ## Getting started
 
-See [README.md](README.md) for implemented endpoints, configuration keys, and development setup, and [setup.md](setup.md) for additional setup guidance. A deployment needs a SQL Server database, configured Entra and OAuth applications, signing/encryption and Data Protection certificates, and access to its upstream MCP servers. Keep client secrets, certificates, and connection strings out of source control.
+A deployment needs a SQL Server database, configured Entra and OAuth applications, signing/encryption and Data Protection certificates, and access to its upstream MCP servers. Keep client secrets, certificate passwords, and the connection string out of source control.
 
 > **Scope:** This describes the `HQ.MCPGateway` project, not the individual upstream MCP servers or their own tools. Supported upstream capabilities depend on each registered server and the user's grants.

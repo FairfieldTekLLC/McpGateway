@@ -62,7 +62,7 @@ From solution root:
 ## 4) SQL Server database setup
 
 ## 4.1 Connection string
-Set `ConnectionStrings:Gateway` in `HQ.MCPGateway/appsettings.json` (or user-secrets/env vars).
+Set `ConnectionStrings:Gateway` in `HQ.MCPGateway/appsettings.json` (or user-secrets/env vars). This is the only setting that remains in `appsettings.json`, because it is required before the database can be opened.
 
 Example format:
 
@@ -78,54 +78,59 @@ Example format:
 
 If you prefer manual migration application in CI/CD, run migrations there and deploy app with lower DB rights.
 
+## 4.3 Application settings table
+- All settings other than the connection string are stored in `dbo.AppSettings` (`Key` nvarchar(450) primary key, `Value` nvarchar(max)).
+- The table is created by the `AddAppSettings` migration and, if missing, by the settings loader. Setup works when the table is empty.
+- Keys are flattened with colons (for example `OAuth:AllowedRedirectOrigins:0`).
+- Certificates and their passwords are stored in this table (see section 5).
+
 ---
 
 ## 5) Certificates and cryptography setup
 
 This app uses multiple certificate contexts:
 
-1. **OpenIddict signing certificate** (`OAuth:SigningCertificateFile` + `OAuth:SigningCertificatePassword`)
-2. **OpenIddict encryption certificate** (`OAuth:EncryptionCertificateFile` + `OAuth:EncryptionCertificatePassword`)
-3. **Data Protection key encryption certificate** (uses the OAuth encryption certificate file)
-4. **Optional AzureAd client certificate** for app credentials (`AzureAd:ClientCertificateFile`)
+1. **OpenIddict signing certificate** (`OAuth:SigningCertificateData` + `OAuth:SigningCertificatePassword`)
+2. **OpenIddict encryption certificate** (`OAuth:EncryptionCertificateData` + `OAuth:EncryptionCertificatePassword`)
+3. **Data Protection key encryption certificate** (uses the OAuth encryption certificate data)
+4. **Optional AzureAd client certificate** for app credentials (`AzureAd:ClientCertificateData` + `AzureAd:ClientCertificatePassword`)
 
-All certificates are `.pfx` files stored in the application root folder (the content root). Windows certificate stores are not used.
+Certificates are stored in the database as base64-encoded PFX data in `dbo.AppSettings`. Windows certificate stores are not used, and the gateway does not need the `.pfx` files at runtime once they are saved.
 
 ## 5.1 OpenIddict signing/encryption certificates (required)
-Configure in `OAuth` section:
+Configure in the `OAuth` section:
 
-- `SigningCertificateFile` / `SigningCertificatePassword`
-- `EncryptionCertificateFile` / `EncryptionCertificatePassword`
+- `SigningCertificateData` / `SigningCertificatePassword`
+- `EncryptionCertificateData` / `EncryptionCertificatePassword`
 
-File names are relative to the app root. Each `.pfx` must include its private key, and the password must match.
+Each certificate must include its private key, and the password must match.
 
-You can select an existing `.pfx` in the setup wizard or create a new self-signed one; created files are saved to the app root.
+In the setup wizard, select an existing `.pfx` file or create a new self-signed one. The file's bytes and password are saved to the database when the step is saved. The `*CertificateFile` fields are kept only as display/input references.
 
-> Startup validation reports missing files, wrong passwords, and certificates without private keys before the gateway starts.
+> Startup validation reports missing data, wrong passwords, and certificates without private keys before the gateway starts.
 
 ## 5.2 Data Protection key-ring (required)
 The app persists Data Protection keys to:
 - `DataProtection:KeyRingPath`, if provided
 - else fallback `%ProgramData%/HQ.MCPGateway/DataProtection-Keys`
 
-The key ring is encrypted with the certificate in `OAuth:EncryptionCertificateFile`.
+The key ring is encrypted with the certificate stored in `OAuth:EncryptionCertificateData`.
 
 Ensure:
 - directory exists (app creates if missing)
 - app identity has read/write ACLs
-- the `.pfx` file is readable by the app identity
 
 ## 5.3 Optional AzureAd certificate auth mode
 For Entra app credentials, startup supports:
-- **preferred**: client cert file in app root or absolute path
+- **preferred**: client certificate stored in `AzureAd:ClientCertificateData`
 - **fallback**: `AzureAd:ClientSecret`
 
-Set in `AzureAd` section:
-- `ClientCertificateFile` (example: `AzureAdAuth.pfx`)
+Set in the `AzureAd` section:
+- `ClientCertificateData` (base64 PFX, saved by the setup wizard)
 - `ClientCertificatePassword` (if needed)
 
 Startup logs chosen mode:
-- `ClientCertificate` (with path)
+- `ClientCertificate` (database-stored)
 - or `ClientSecret` (fallback)
 
 ---
@@ -156,8 +161,7 @@ Choose one:
 
 ### Option B (certificate)
 - upload cert public key to app registration
-- place `.pfx` on server/app root
-- set `AzureAd:ClientCertificateFile`
+- import the `.pfx` through the setup wizard (stored in the database as `AzureAd:ClientCertificateData`)
 - optionally set `AzureAd:ClientCertificatePassword`
 
 ## 6.3 Delegated permissions required
@@ -177,6 +181,8 @@ Admin-consent if tenant policy requires it.
 
 ## 7) App configuration reference
 
+> Only `ConnectionStrings:Gateway` lives in `appsettings.json`. The sections below are stored in `dbo.AppSettings` (flattened keys) and are normally entered through the setup wizard.
+
 ## 7.1 `AzureAd`
 ```json
 "AzureAd": {
@@ -186,7 +192,7 @@ Admin-consent if tenant policy requires it.
   "CallbackPath": "/signin-oidc",
   "Audience": "api://...",
   "ClientSecret": "...",
-  "ClientCertificateFile": "AzureAdAuth.pfx",
+  "ClientCertificateData": "<base64 PFX, stored in dbo.AppSettings>",
   "ClientCertificatePassword": "",
   "GraphUserReadScope": "https://graph.microsoft.com/User.ReadBasic.All"
 }
@@ -200,9 +206,9 @@ Admin-consent if tenant policy requires it.
   "ApprovedClientIds": [],
   "DynamicRegistrationRetentionDays": 30,
   "DynamicRegistrationCleanupIntervalMinutes": 60,
-  "SigningCertificateFile": "gateway-signing.pfx",
+  "SigningCertificateData": "<base64 PFX, stored in dbo.AppSettings>",
   "SigningCertificatePassword": "...",
-  "EncryptionCertificateFile": "gateway-encryption.pfx",
+  "EncryptionCertificateData": "<base64 PFX, stored in dbo.AppSettings>",
   "EncryptionCertificatePassword": "..."
 }
 ```

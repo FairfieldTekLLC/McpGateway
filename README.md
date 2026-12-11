@@ -63,11 +63,11 @@ This README reflects the current implementation in the repository, including rec
 ### Data protection and key durability
 - Data Protection key-ring persisted to filesystem path:
   - `DataProtection:KeyRingPath`, or fallback `%ProgramData%/HQ.MCPGateway/DataProtection-Keys`.
-- Key-ring protected with the OAuth encryption `.pfx` (`OAuth:EncryptionCertificateFile`, password in `OAuth:EncryptionCertificatePassword`), loaded from the app root.
+- Key-ring protected with the OAuth encryption certificate (`OAuth:EncryptionCertificateData`, password in `OAuth:EncryptionCertificatePassword`), loaded from the database.
 
 ### Azure AD app credential mode (secret or certificate)
 - Startup selects Azure AD app auth mode:
-  - certificate (`AzureAd:ClientCertificateFile`, optional password), preferred when file exists
+  - certificate (`AzureAd:ClientCertificateData`, base64 PFX stored in the database, optional `AzureAd:ClientCertificatePassword`), preferred when present
   - client secret fallback (`AzureAd:ClientSecret`)
 - Startup log line reports selected mode for operations troubleshooting.
 
@@ -92,6 +92,8 @@ This README reflects the current implementation in the repository, including rec
 
 ## Configuration keys
 
+Only `ConnectionStrings:Gateway` is stored in `appsettings.json`. All other keys are stored in the `dbo.AppSettings` table (flattened colon-delimited keys with string values, e.g. `OAuth:AllowedRedirectOrigins:0`) and are managed through the setup wizard. Certificates are stored as base64 PFX data in `*CertificateData` keys, with passwords in `*CertificatePassword` keys.
+
 ### `AzureAd`
 - `AzureAd:Instance`
 - `AzureAd:TenantId`
@@ -99,7 +101,7 @@ This README reflects the current implementation in the repository, including rec
 - `AzureAd:CallbackPath`
 - `AzureAd:Audience`
 - `AzureAd:ClientSecret` (fallback mode)
-- `AzureAd:ClientCertificateFile` (preferred mode when file exists)
+- `AzureAd:ClientCertificateData` (base64 PFX, preferred mode when present)
 - `AzureAd:ClientCertificatePassword` (optional)
 - `AzureAd:GraphUserReadScope`
 
@@ -109,8 +111,8 @@ This README reflects the current implementation in the repository, including rec
 - `OAuth:ApprovedClientIds`
 - `OAuth:DynamicRegistrationRetentionDays`
 - `OAuth:DynamicRegistrationCleanupIntervalMinutes`
-- `OAuth:SigningCertificateFile` / `OAuth:SigningCertificatePassword` (`.pfx` in app root)
-- `OAuth:EncryptionCertificateFile` / `OAuth:EncryptionCertificatePassword` (`.pfx` in app root)
+- `OAuth:SigningCertificateData` / `OAuth:SigningCertificatePassword` (base64 PFX stored in database)
+- `OAuth:EncryptionCertificateData` / `OAuth:EncryptionCertificatePassword` (base64 PFX stored in database)
 
 ### `Gateway`
 - `Gateway:BaseUrl`
@@ -132,12 +134,9 @@ This README reflects the current implementation in the repository, including rec
 ## Development setup
 
 1. Install .NET 10 SDK and SQL Server.
-2. Configure `appsettings.json` (or environment/secret providers) for:
-   - connection strings
-   - AzureAd settings
-   - OAuth certificate files (`.pfx` in the app root) and their passwords; the setup wizard can create them
-3. Ensure required certificates are available (OpenIddict signing/encryption and Data Protection key protection).
-4. Run application; startup applies EF migrations (`Database.Migrate()`).
+2. Configure `appsettings.json` (or environment/secret providers) with `ConnectionStrings:Gateway` only.
+3. Run the application. Startup applies EF migrations (`Database.Migrate()`), creates `dbo.AppSettings` if needed, and loads the remaining settings from the database.
+4. Complete the setup wizard. It saves AzureAd/OAuth settings, certificates (imported from `.pfx` files or self-signed and stored as base64), and passwords to `dbo.AppSettings`.
 
 ## Important operational reminder
 
