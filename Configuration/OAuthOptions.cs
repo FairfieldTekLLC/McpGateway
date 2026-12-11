@@ -10,6 +10,16 @@ public sealed class OAuthOptions
     public int DynamicRegistrationRetentionDays { get; set; } = 30;
     public int DynamicRegistrationCleanupIntervalMinutes { get; set; } = 60;
 
-    public string SigningCertificateThumbprint { get; set; } = string.Empty;
-    public string EncryptionCertificateThumbprint { get; set; } = string.Empty;
+    // .pfx file names, relative to the app root (content root).
+    public string SigningCertificateFile { get; set; } = string.Empty;
+    public string SigningCertificatePassword { get; set; } = string.Empty;
+
+    /// <summary>Base64 PFX data for the signing certificate, loaded from the database.</summary>
+    public string SigningCertificateData { get; set; } = string.Empty;
+
+    public string EncryptionCertificateFile { get; set; } = string.Empty;
+    public string EncryptionCertificatePassword { get; set; } = string.Empty;
+
+    /// <summary>Base64 PFX data for the encryption certificate, loaded from the database.</summary>
+    public string EncryptionCertificateData { get; set; } = string.Empty;
 }

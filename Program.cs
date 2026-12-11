@@ -7,6 +7,7 @@ using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Data;
 using HQ.MCPGateway.Extensions;
 using HQ.MCPGateway.Services;
+using HQ.MCPGateway.Setup;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
@@ -16,41 +17,49 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Only ConnectionStrings:Gateway lives in appsettings.json. All other settings are loaded from
+// dbo.AppSettings and layered on top of the file-based configuration.
+builder.Configuration.AddInMemoryCollection(
+    await DatabaseSettings.LoadAsync(builder.Configuration.GetConnectionString("Gateway")));
+
+// First-run setup
+// completes, rebuild the host so the gateway starts in this same process (no restart).
+var startupProblems = await SetupValidator.GetProblemsAsync(
+    key => builder.Configuration[key],
+    builder.Environment.ContentRootPath,
+    checkDatabase: true);
+
+if (startupProblems.Count > 0)
+{
+    await SetupMode.RunAsync(args, startupProblems);
+    builder = WebApplication.CreateBuilder(args);
+    builder.Configuration.AddInMemoryCollection(
+        await DatabaseSettings.LoadAsync(builder.Configuration.GetConnectionString("Gateway")));
+}
+
 var azureAdAuthMode = "ClientSecret";
 var azureAdAuthDetail = "AzureAd:ClientSecret";
 
-// Azure AD app auth: if a client certificate file is configured and present in the
-// application root, prefer it; otherwise use the configured ClientSecret.
-var azureAdCertFile = builder.Configuration["AzureAd:ClientCertificateFile"];
-if (!string.IsNullOrWhiteSpace(azureAdCertFile))
+// Azure AD app auth: if a client certificate is stored in the database, prefer it;
+// otherwise use the configured ClientSecret.
+var azureAdCertData = builder.Configuration["AzureAd:ClientCertificateData"];
+if (!string.IsNullOrWhiteSpace(azureAdCertData))
 {
-    var certPath = Path.IsPathRooted(azureAdCertFile)
-        ? azureAdCertFile
-        : Path.Combine(builder.Environment.ContentRootPath, azureAdCertFile);
-
-    if (File.Exists(certPath))
+    var overrides = new Dictionary<string, string?>
     {
-        var overrides = new Dictionary<string, string?>
-        {
-            ["AzureAd:ClientCertificates:0:SourceType"] = "Path",
-            ["AzureAd:ClientCertificates:0:CertificateDiskPath"] = certPath,
-            // Prefer certificate auth when cert exists.
-            ["AzureAd:ClientSecret"] = string.Empty
-        };
+        ["AzureAd:ClientCertificates:0:SourceType"] = "Base64Encoded",
+        ["AzureAd:ClientCertificates:0:Base64EncodedValue"] = azureAdCertData,
+        // Prefer certificate auth when cert exists.
+        ["AzureAd:ClientSecret"] = string.Empty
+    };
 
-        var certPassword = builder.Configuration["AzureAd:ClientCertificatePassword"];
-        if (!string.IsNullOrWhiteSpace(certPassword))
-            overrides["AzureAd:ClientCertificates:0:CertificatePassword"] = certPassword;
+    var certPassword = builder.Configuration["AzureAd:ClientCertificatePassword"];
+    if (!string.IsNullOrWhiteSpace(certPassword))
+        overrides["AzureAd:ClientCertificates:0:CertificatePassword"] = certPassword;
 
-        builder.Configuration.AddInMemoryCollection(overrides);
-        azureAdAuthMode = "ClientCertificate";
-        azureAdAuthDetail = certPath;
-    }
-    else
-    {
-        azureAdAuthMode = "ClientSecret";
-        azureAdAuthDetail = $"Certificate file not found: {certPath}";
-    }
+    builder.Configuration.AddInMemoryCollection(overrides);
+    azureAdAuthMode = "ClientCertificate";
+    azureAdAuthDetail = "AzureAd:ClientCertificateData (database)";
 }
 
 builder.Services.Configure<GatewayOptions>(builder.Configuration.GetSection("Gateway"));
@@ -90,29 +99,13 @@ var dataProtection = builder.Services
     .SetApplicationName("HQ.MCPGateway")
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionPath));
 
-if (string.IsNullOrWhiteSpace(oauthOptions.EncryptionCertificateThumbprint))
-    throw new InvalidOperationException("OAuth encryption certificate thumbprint is required to protect key ring keys.");
+if (string.IsNullOrWhiteSpace(oauthOptions.EncryptionCertificateData))
+    throw new InvalidOperationException("OAuth encryption certificate is required to protect key ring keys.");
 
-static X509Certificate2 FindCertificate(string thumbprint)
-{
-    static X509Certificate2? Find(StoreLocation location, string value)
-    {
-        using var store = new X509Store(StoreName.My, location);
-        store.Open(OpenFlags.ReadOnly);
-
-        return store.Certificates
-            .Find(X509FindType.FindByThumbprint, value, false)
-            .OfType<X509Certificate2>()
-            .FirstOrDefault();
-    }
-
-    return Find(StoreLocation.LocalMachine, thumbprint)
-           ?? Find(StoreLocation.CurrentUser, thumbprint)
-           ?? throw new InvalidOperationException(
-               $"Data Protection certificate with thumbprint '{thumbprint}' was not found.");
-}
-
-dataProtection.ProtectKeysWithCertificate(FindCertificate(oauthOptions.EncryptionCertificateThumbprint));
+dataProtection.ProtectKeysWithCertificate(OAuthCertificateLoader.LoadBase64(
+    oauthOptions.EncryptionCertificateData,
+    oauthOptions.EncryptionCertificatePassword,
+    "Encryption"));
 
 builder.Services.AddControllersWithViews();
 builder.Services.AddProblemDetails(options =>
@@ -136,6 +129,7 @@ builder.Services.AddDbContext<GatewayDb>(options =>
 builder.Services.AddGatewayOAuth(
     gatewayOptions,
     oauthOptions,
+    builder.Environment.ContentRootPath,
     builder.Environment.IsDevelopment());
 
 builder.Services.AddGatewayAuthentication(builder.Configuration, gatewayOptions);
@@ -165,8 +159,6 @@ builder.Services.AddScoped<ISecretResolver, EnvironmentSecretResolver>();
 builder.Services.AddMemoryCache();
 builder.Services.AddScoped<IOutboundAuth, OutboundAuth>();
 builder.Services.AddScoped<IJsonRpcResponseReader, JsonRpcResponseReader>();
-builder.Services.AddScoped<UpstreamOAuthService>();
-builder.Services.AddHostedService<UpstreamOAuthStateNonceCleanupService>();
 builder.Services.AddHostedService<DynamicOAuthRegistrationCleanupService>();
 builder.Services.AddScoped<EntraDirectoryService>();
 builder.Services.AddScoped<McpClient>();

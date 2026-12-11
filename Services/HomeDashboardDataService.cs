@@ -132,23 +132,13 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
             !a.Success &&
             string.Equals(a.ErrorCode, "DOWNSTREAM_FAILURE", StringComparison.OrdinalIgnoreCase));
 
-        var unauthorizedServers = recentAudits.Count(a =>
-            !a.Success &&
-            string.Equals(a.EventCode, "UPSTREAM_OAUTH_MISSING_TOKEN", StringComparison.OrdinalIgnoreCase));
-
-        var overprivilegedAccess = recentAudits.Count(a =>
-            !a.Success &&
-            string.Equals(a.EventCode, "UPSTREAM_OAUTH_REFRESH", StringComparison.OrdinalIgnoreCase));
-
         return new HomeDashboardViewModel
         {
             SearchQuery = query ?? string.Empty,
             ActiveMcpConnections = activeConnections,
             CallsToday = callsToday,
             BlockedTools = blockedTools,
-            UnauthorizedServers = unauthorizedServers,
-            OverprivilegedAccess = overprivilegedAccess,
-            PolicyViolationsTotal = blockedTools + unauthorizedServers + overprivilegedAccess,
+            PolicyViolationsTotal = blockedTools,
             TopUsers = topUsers,
             CallVolumePoints = chartPoints,
             RecentActivity = recentRows
@@ -231,8 +221,6 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
             CallsToday = model.CallsToday,
             PolicyViolationsTotal = model.PolicyViolationsTotal,
             BlockedTools = model.BlockedTools,
-            UnauthorizedServers = model.UnauthorizedServers,
-            OverprivilegedAccess = model.OverprivilegedAccess,
             TopUsers = model.TopUsers,
             CallVolumePoints = model.CallVolumePoints,
             RecentActivity = model.RecentActivity

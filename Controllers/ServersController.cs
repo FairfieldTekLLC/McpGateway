@@ -13,7 +13,6 @@ namespace HQ.MCPGateway.Controllers;
 public sealed class ServersController(
     GatewayDb db,
     GatewayService gateway,
-    UpstreamOAuthService upstreamOAuth,
     ILogger<ServersController> logger,
     SecurityUserService users) : Controller
 {
@@ -119,35 +118,6 @@ public sealed class ServersController(
 
         TempData["Message"] = "Server deleted.";
         return RedirectToAction(nameof(Index));
-    }
-
-    [HttpPost]
-    [ValidateAntiForgeryToken]
-    public async Task<IActionResult> ConnectUpstreamOAuth(
-        int id,
-        CancellationToken ct)
-    {
-        try
-        {
-            var authUrl = await upstreamOAuth.GetAuthorizationUrlAsync(
-                id,
-                User,
-                Url.Action(nameof(Index), "Servers"),
-                ct);
-
-            return Redirect(authUrl.ToString());
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(
-                ex,
-                "Upstream OAuth start failed for server {ServerId}",
-                id);
-
-            TempData["Message"] =
-                $"Upstream OAuth start failed: {ex.GetType().Name}: {ex.Message}";
-            return RedirectToAction(nameof(Index));
-        }
     }
 
     [HttpPost]

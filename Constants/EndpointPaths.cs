@@ -16,8 +16,4 @@ public static class EndpointPaths
     public const string WellKnownOAuthProtectedResourceMcp = "/.well-known/oauth-protected-resource/mcp";
 
     public const string AccessDenied = "/access-denied";
-
-    public const string UpstreamOAuthRoute = "upstream-oauth";
-    public const string UpstreamOAuthStart = "start/{serverId:int}";
-    public const string UpstreamOAuthCallback = "callback";
 }

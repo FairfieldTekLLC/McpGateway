@@ -84,35 +84,36 @@ If you prefer manual migration application in CI/CD, run migrations there and de
 
 This app uses multiple certificate contexts:
 
-1. **OpenIddict signing certificate** (`OAuth:SigningCertificateThumbprint`)
-2. **OpenIddict encryption certificate** (`OAuth:EncryptionCertificateThumbprint`)
-3. **Data Protection key encryption certificate** (currently uses OAuth encryption thumbprint)
+1. **OpenIddict signing certificate** (`OAuth:SigningCertificateFile` + `OAuth:SigningCertificatePassword`)
+2. **OpenIddict encryption certificate** (`OAuth:EncryptionCertificateFile` + `OAuth:EncryptionCertificatePassword`)
+3. **Data Protection key encryption certificate** (uses the OAuth encryption certificate file)
 4. **Optional AzureAd client certificate** for app credentials (`AzureAd:ClientCertificateFile`)
+
+All certificates are `.pfx` files stored in the application root folder (the content root). Windows certificate stores are not used.
 
 ## 5.1 OpenIddict signing/encryption certificates (required)
 Configure in `OAuth` section:
 
-- `SigningCertificateThumbprint`
-- `EncryptionCertificateThumbprint`
+- `SigningCertificateFile` / `SigningCertificatePassword`
+- `EncryptionCertificateFile` / `EncryptionCertificatePassword`
 
-Current code path in `GatewayServiceCollectionExtensions` looks up these certs in:
-- `LocalMachine\My`
+File names are relative to the app root. Each `.pfx` must include its private key, and the password must match.
 
-So ensure both certs exist there and include private keys accessible to app identity.
+You can select an existing `.pfx` in the setup wizard or create a new self-signed one; created files are saved to the app root.
 
-> In Development, fallback behavior exists if private key unavailable; for non-development, private key availability is required.
+> Startup validation reports missing files, wrong passwords, and certificates without private keys before the gateway starts.
 
 ## 5.2 Data Protection key-ring (required)
 The app persists Data Protection keys to:
 - `DataProtection:KeyRingPath`, if provided
 - else fallback `%ProgramData%/HQ.MCPGateway/DataProtection-Keys`
 
-The key ring is encrypted with certificate using `OAuth:EncryptionCertificateThumbprint`.
+The key ring is encrypted with the certificate in `OAuth:EncryptionCertificateFile`.
 
 Ensure:
 - directory exists (app creates if missing)
 - app identity has read/write ACLs
-- certificate is accessible by app identity
+- the `.pfx` file is readable by the app identity
 
 ## 5.3 Optional AzureAd certificate auth mode
 For Entra app credentials, startup supports:
@@ -199,8 +200,10 @@ Admin-consent if tenant policy requires it.
   "ApprovedClientIds": [],
   "DynamicRegistrationRetentionDays": 30,
   "DynamicRegistrationCleanupIntervalMinutes": 60,
-  "SigningCertificateThumbprint": "...",
-  "EncryptionCertificateThumbprint": "..."
+  "SigningCertificateFile": "gateway-signing.pfx",
+  "SigningCertificatePassword": "...",
+  "EncryptionCertificateFile": "gateway-encryption.pfx",
+  "EncryptionCertificatePassword": "..."
 }
 ```
 
@@ -209,9 +212,7 @@ Admin-consent if tenant policy requires it.
 "Gateway": {
   "BaseUrl": "https://YOUR-GATEWAY/",
   "McpResource": "https://YOUR-GATEWAY/mcp",
-  "OAuthRegistrationEndpoint": "https://YOUR-GATEWAY/oauth/register",
-  "UpstreamOAuthIssuer": "https://UPSTREAM-AUTH-SERVER/",
-  "UpstreamOAuthCallbackUrl": "https://YOUR-GATEWAY/upstream-oauth/callback"
+  "OAuthRegistrationEndpoint": "https://YOUR-GATEWAY/oauth/register"
 }
 ```
 
@@ -261,7 +262,6 @@ Supported auth modes include:
 - API key (`X-` header only)
 - Bearer token
 - OAuth client credentials
-- OAuth authorization code (upstream)
 - Entra OBO
 
 Security validations in place:
@@ -320,23 +320,12 @@ Stale never-used dynamic clients are cleaned by background service.
 
 ---
 
-## 14) Upstream OAuth (user-scoped) connect flow
-
-For servers using `OAuthAuthorizationCode`:
-- tokens are bound to user + server
-- connect flow endpoints are cookie-authenticated and user-scoped
-- callback validates state + nonce, then stores encrypted tokens
-
-If user has no upstream token, runtime errors point to connect URL.
-
----
-
-## 15) Operational checks and troubleshooting
+## 14) Operational checks
 
 ## 15.1 Common startup failures
 
 ### `DataProtection:... certificate not found`
-- Ensure encryption cert thumbprint is correct
+- Ensure encryption certificate file and password are correct
 - Ensure cert exists in store and app identity can read private key
 
 ### `Invalid column name ...`

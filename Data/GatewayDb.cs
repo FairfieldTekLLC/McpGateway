@@ -33,32 +33,26 @@ public sealed class GatewayDb(
     public DbSet<SecurityUser> SecurityUsers => Set<SecurityUser>();
 
     /// <summary>
-    ///     Gets upstream OAuth client registrations by server.
-    /// </summary>
-    public DbSet<UpstreamOAuthClient> UpstreamOAuthClients
-        => Set<UpstreamOAuthClient>();
-
-    /// <summary>
-    ///     Gets encrypted upstream OAuth token cache entries.
-    /// </summary>
-    public DbSet<UpstreamOAuthToken> UpstreamOAuthTokens
-        => Set<UpstreamOAuthToken>();
-
-    /// <summary>
-    ///     Gets single-use upstream OAuth state nonces for callback replay protection.
-    /// </summary>
-    public DbSet<UpstreamOAuthStateNonce> UpstreamOAuthStateNonces
-        => Set<UpstreamOAuthStateNonce>();
-
-    /// <summary>
     ///     Gets user consent decisions for explicit-consent OAuth clients.
     /// </summary>
     public DbSet<OAuthConsentGrant> OAuthConsentGrants
         => Set<OAuthConsentGrant>();
 
+    /// <summary>
+    ///     Gets application settings persisted in the database (everything except the connection string).
+    /// </summary>
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.Entity<AppSetting>(entity =>
+        {
+            entity.ToTable("AppSettings");
+            entity.HasKey(x => x.Key);
+            entity.Property(x => x.Key).HasMaxLength(450);
+        });
 
         // Existing MCP gateway entities
         builder.Entity<McpTool>()
@@ -83,42 +77,6 @@ public sealed class GatewayDb(
 
             entity.HasIndex(x => x.Subject)
                 .IsUnique();
-        });
-
-        builder.Entity<UpstreamOAuthClient>(entity =>
-        {
-            entity.HasIndex(x => x.McpServerId)
-                .IsUnique();
-
-            entity.HasOne<McpServer>()
-                .WithMany()
-                .HasForeignKey(x => x.McpServerId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        builder.Entity<UpstreamOAuthToken>(entity =>
-        {
-            entity.HasIndex(x => new
-            {
-                x.McpServerId,
-                x.TenantId,
-                x.PrincipalObjectId
-            }).IsUnique();
-
-            entity.HasOne<McpServer>()
-                .WithMany()
-                .HasForeignKey(x => x.McpServerId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        builder.Entity<UpstreamOAuthStateNonce>(entity =>
-        {
-            entity.HasKey(x => x.Nonce);
-            entity.HasIndex(x => x.ExpiresUtc);
-            entity.HasOne<McpServer>()
-                .WithMany()
-                .HasForeignKey(x => x.McpServerId)
-                .OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<OAuthConsentGrant>(entity =>

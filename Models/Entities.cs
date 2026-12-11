@@ -76,8 +76,7 @@ public enum AuthenticationKind
     ApiKey,
     BearerToken,
     OAuthClientCredentials,
-    OAuthAuthorizationCode,
-    EntraObo
+    EntraObo = 5
 }
 
 public class McpTool
@@ -170,7 +169,7 @@ public class ExecutionAudit
     public bool Success { get; set; }
 
     /// <summary>
-    ///     Gets or sets a normalized event code (for example: UPSTREAM_OAUTH_REFRESH).
+    ///     Gets or sets a normalized event code (for example: TOOL_EXECUTION_FAILED).
     /// </summary>
     [MaxLength(120)]
     public string? EventCode { get; set; }
@@ -224,19 +223,6 @@ public sealed class OAuthConsentGrant
     public string Scope { get; set; } = "";
 
     public DateTimeOffset GrantedUtc { get; set; }
-}
-
-public sealed class UpstreamOAuthStateNonce
-{
-    [MaxLength(64)]
-    public string Nonce { get; set; } = "";
-
-    [MaxLength(200)]
-    public string Subject { get; set; } = "";
-
-    public int McpServerId { get; set; }
-
-    public DateTimeOffset ExpiresUtc { get; set; }
 }
 
 public class SecurityUser

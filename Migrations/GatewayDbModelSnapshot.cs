@@ -22,6 +22,20 @@ namespace HQ.MCPGateway.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("HQ.MCPGateway.Models.AppSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("AppSettings");
+                });
+
             modelBuilder.Entity("HQ.MCPGateway.Models.ExecutionAudit", b =>
                 {
                     b.Property<long>("Id")
@@ -231,79 +245,6 @@ namespace HQ.MCPGateway.Migrations
                     b.ToTable("Grants");
                 });
 
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthClient", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("AuthorizationEndpoint")
-                        .IsRequired()
-                        .HasMaxLength(2048)
-                        .HasColumnType("nvarchar(2048)");
-
-                    b.Property<string>("ClientId")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
-
-                    b.Property<string>("Issuer")
-                        .IsRequired()
-                        .HasMaxLength(2048)
-                        .HasColumnType("nvarchar(2048)");
-
-                    b.Property<int>("McpServerId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("RedirectUri")
-                        .IsRequired()
-                        .HasMaxLength(2048)
-                        .HasColumnType("nvarchar(2048)");
-
-                    b.Property<DateTimeOffset>("RegisteredAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<string>("TokenEndpoint")
-                        .IsRequired()
-                        .HasMaxLength(2048)
-                        .HasColumnType("nvarchar(2048)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("McpServerId")
-                        .IsUnique();
-
-                    b.ToTable("UpstreamOAuthClients");
-                });
-
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthStateNonce", b =>
-                {
-                    b.Property<string>("Nonce")
-                        .HasMaxLength(64)
-                        .HasColumnType("nvarchar(64)");
-
-                    b.Property<DateTimeOffset>("ExpiresUtc")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<int>("McpServerId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("Subject")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("nvarchar(200)");
-
-                    b.HasKey("Nonce");
-
-                    b.HasIndex("ExpiresUtc");
-
-                    b.HasIndex("McpServerId");
-
-                    b.ToTable("UpstreamOAuthStateNonces");
-                });
-
             modelBuilder.Entity("HQ.MCPGateway.Models.OAuthConsentGrant", b =>
                 {
                     b.Property<int>("Id")
@@ -336,56 +277,6 @@ namespace HQ.MCPGateway.Migrations
                         .IsUnique();
 
                     b.ToTable("OAuthConsentGrants");
-                });
-
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthToken", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
-
-                    b.Property<string>("EncryptedAccessToken")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("EncryptedRefreshToken")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<DateTimeOffset>("ExpiresAt")
-                        .HasColumnType("datetimeoffset");
-
-                    b.Property<int>("McpServerId")
-                        .HasColumnType("int");
-
-                    b.Property<string>("PrincipalObjectId")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.Property<byte[]>("RowVersion")
-                        .IsConcurrencyToken()
-                        .IsRequired()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
-
-                    b.Property<string>("Scope")
-                        .IsRequired()
-                        .HasMaxLength(2048)
-                        .HasColumnType("nvarchar(2048)");
-
-                    b.Property<string>("TenantId")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("McpServerId", "TenantId", "PrincipalObjectId")
-                        .IsUnique();
-
-                    b.ToTable("UpstreamOAuthTokens");
                 });
 
             modelBuilder.Entity("OpenIddict.EntityFrameworkCore.Models.OpenIddictEntityFrameworkCoreApplication", b =>
@@ -608,33 +499,6 @@ namespace HQ.MCPGateway.Migrations
                         .IsRequired();
 
                     b.Navigation("Server");
-                });
-
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthClient", b =>
-                {
-                    b.HasOne("HQ.MCPGateway.Models.McpServer", null)
-                        .WithMany()
-                        .HasForeignKey("McpServerId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthStateNonce", b =>
-                {
-                    b.HasOne("HQ.MCPGateway.Models.McpServer", null)
-                        .WithMany()
-                        .HasForeignKey("McpServerId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("HQ.MCPGateway.Models.UpstreamOAuthToken", b =>
-                {
-                    b.HasOne("HQ.MCPGateway.Models.McpServer", null)
-                        .WithMany()
-                        .HasForeignKey("McpServerId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("OpenIddict.EntityFrameworkCore.Models.OpenIddictEntityFrameworkCoreAuthorization", b =>

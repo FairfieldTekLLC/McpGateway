@@ -1,0 +1,132 @@
+@model HQ.MCPGateway.Models.SetupStepViewModel
+@using HQ.MCPGateway.Setup
+@{
+    Layout = null;
+    var isLast = Model.Step == Model.TotalSteps;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HQ.MCPGateway Setup - @Model.Definition.Title</title>
+    <style>
+        body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; background: #f4f6f8; color: #222; }
+        main { max-width: 760px; margin: 40px auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+        .steps { color: #666; margin-bottom: 8px; }
+        .field { margin-bottom: 18px; }
+        .field label { display: block; font-weight: 600; margin-bottom: 4px; }
+        .field input[type=text], .field input[type=password], .field textarea { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+        .field small { color: #666; }
+        .errors { background: #fdecea; color: #611; padding: 12px 12px 12px 28px; border-radius: 4px; margin-bottom: 18px; }
+        button { padding: 10px 20px; font: inherit; background: #0b5cad; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+        button.secondary { background: #5f6b76; margin-top: 8px; }
+        .notice { background: #e8f5e9; color: #1b5e20; padding: 12px; border-radius: 4px; margin-bottom: 18px; }
+        .field select { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; }
+        .create { border-top: 1px solid #e3e6ea; margin-top: 24px; padding-top: 16px; display: grid; gap: 8px; }
+        .create input { padding: 8px; font: inherit; }
+    </style>
+</head>
+<body>
+<main>
+    <div class="steps">Step @Model.Step of @Model.TotalSteps</div>
+    <h1>@Model.Definition.Title</h1>
+    <p>@Model.Definition.Intro</p>
+
+    @if (!string.IsNullOrEmpty(Model.Notice))
+    {
+        <div class="notice">@Model.Notice</div>
+    }
+
+    @if (Model.Errors.Count > 0)
+    {
+        <div class="errors">
+            <ul>
+                @foreach (var error in Model.Errors)
+                {
+                    <li>@error</li>
+                }
+            </ul>
+        </div>
+    }
+
+    @if (Model.Definition.Title == "Microsoft Entra ID")
+    {
+        <div class="guide">
+            <h2>Entra ID setup directions</h2>
+            <ol>
+                <li>In the Microsoft Entra admin center, open <strong>App registrations</strong> and select your gateway app (or create one).</li>
+                <li>Copy the <strong>Application (client) ID</strong> and <strong>Directory (tenant) ID</strong> into the fields above.</li>
+                <li>Under <strong>Authentication</strong>, add a Web redirect URI of <code>{gateway base URL}@Model.Values.GetValueOrDefault("AzureAd:CallbackPath", "/signin-oidc")</code>.</li>
+                <li>Under <strong>Certificates &amp; secrets</strong>, choose <strong>Upload certificate</strong> and upload the <code>.cer</code> file from the download link below. Entra stores only the public key.</li>
+                <li>Keep the matching <code>.pfx</code> in the app root. The gateway uses it with its password to prove its identity.</li>
+            </ol>
+            @if (!string.IsNullOrEmpty(Model.Values.GetValueOrDefault("AzureAd:ClientCertificateFile")))
+            {
+                var clientFile = Model.Values["AzureAd:ClientCertificateFile"];
+                <form method="post" action="/setup/certificate/download/@Uri.EscapeDataString(clientFile)">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="publicKeyOnly" value="true" />
+                    <label>Client certificate password (used only to export the public key)</label>
+                    <input type="password" name="password" autocomplete="off" />
+                    <button type="submit" class="secondary">Download public certificate (.cer)</button>
+                </form>
+            }
+        </div>
+    }
+
+    <form id="setupForm" method="post" action="/setup/step/@Model.Step">
+
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="step" value="@Model.Step" />
+        @foreach (var field in Model.Definition.Fields)
+        {
+            var value = Model.Values.GetValueOrDefault(field.Key) ?? string.Empty;
+            <div class="field">
+                <label for="@field.Key">@field.Label@(field.Required ? " *" : string.Empty)</label>
+                @switch (field.Kind)
+                {
+                    case SetupFieldKind.Checkbox:
+                        <input type="checkbox" id="@field.Key" name="@field.Key" value="true" checked="@Model.IsChecked(field.Key)" />
+                        break;
+                    case SetupFieldKind.CertificateFile:
+                        <select id="@field.Key" name="@field.Key">
+                            <option value="">-- Select a .pfx in the app root --</option>
+                            @foreach (var option in Model.Options.GetValueOrDefault(field.Key) ?? [])
+                            {
+                                <option value="@option.Value" selected="@(string.Equals(option.Value, value, StringComparison.OrdinalIgnoreCase))">@option.Label</option>
+                            }
+                        </select>
+                        break;
+                    case SetupFieldKind.Multiline:
+                        <textarea id="@field.Key" name="@field.Key" rows="4">@value</textarea>
+                        break;
+                    case SetupFieldKind.Secret:
+                        <input type="password" id="@field.Key" name="@field.Key" value="" placeholder="@field.Placeholder" autocomplete="new-password" />
+                        break;
+                    default:
+                        <input type="text" id="@field.Key" name="@field.Key" value="@value" placeholder="@field.Placeholder" />
+                        break;
+                }
+                <small>@field.Help</small>
+            </div>
+        }
+        <button type="submit">@(isLast ? "Finish" : "Save and continue")</button>
+    </form>
+
+    @foreach (var field in Model.Definition.Fields.Where(f => f.Kind == SetupFieldKind.CertificateFile))
+    {
+        <div class="create">
+            <strong>@field.Label: create a .pfx saved to the app root</strong>
+            <input type="text" form="setupForm" name="subject" placeholder="Subject name, e.g. gateway-oauth" />
+            <input type="password" form="setupForm" name="newCertPassword" placeholder="Password for the new .pfx" autocomplete="new-password" />
+            <label>Expires on
+                <input type="date" form="setupForm" name="expiresOn" value="@DateTime.UtcNow.AddYears(5).ToString("yyyy-MM-dd")" min="@DateTime.UtcNow.AddDays(2).ToString("yyyy-MM-dd")" />
+            </label>
+            <button type="submit" form="setupForm" name="createFor" value="@field.Key" class="secondary" formaction="/setup/certificate/pfx">Create .pfx</button>
+        </div>
+    }
+</main>
+
+</body>
+</html>

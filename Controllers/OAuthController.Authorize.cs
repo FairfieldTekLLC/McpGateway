@@ -111,58 +111,6 @@ public sealed partial class OAuthController
             }
         }
 
-        // Continue with the existing Entra delegated token and claims flow below.
-        // Acquire delegated Entra authorization for HQ.GitHubMCP.
-        // The authenticated Entra cookie principal identifies the account.
-
-        var githubScope =
-            configuration["DownstreamApis:GitHubMcp:Scopes:0"]
-            ?? throw new InvalidOperationException(
-                "GitHub MCP delegated scope is missing.");
-
-        try
-        {
-            var accessToken =
-                await tokenAcquisition.GetAccessTokenForUserAsync(
-                    new[] { githubScope },
-                    authenticationScheme: AuthSchemes.OpenIdConnect,
-                    user: user);
-
-            if (string.IsNullOrWhiteSpace(accessToken))
-                throw new InvalidOperationException(
-                    "Microsoft Entra returned an empty access token.");
-
-            logger.LogInformation(
-                "Delegated Entra token acquired successfully.");
-        }
-        catch (MicrosoftIdentityWebChallengeUserException ex)
-        {
-            logger.LogInformation(ex, "Delegated Entra token requires user interaction.");
-
-            var returnUrl =
-                Request.PathBase +
-                Request.Path +
-                Request.QueryString;
-
-            return Challenge(
-                new AuthenticationProperties
-                {
-                    RedirectUri = returnUrl
-                },
-                AuthSchemes.OpenIdConnect);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(
-                ex,
-                "Delegated Entra token acquisition failed.");
-
-            return OAuthError(
-                Errors.AccessDenied,
-                "Downstream Entra authorization is unavailable. " +
-                "Please sign in again or contact your administrator.");
-        }
-
         var objectId = user.ResolveObjectIdOrNull();
 
         if (string.IsNullOrWhiteSpace(objectId))

@@ -109,8 +109,6 @@
                 </div>
                 <ul class="violations">
                     <li><span>Blocked Tools</span><button type="button" class="link-count" id="dashBlockedToolsBtn"><b id="dashBlockedTools">@Model.BlockedTools</b></button></li>
-                    <li><span>Unauthorized Servers</span><b id="dashUnauthorizedServers">@Model.UnauthorizedServers</b></li>
-                    <li><span>OAuth Refresh Failures</span><b id="dashOverprivilegedAccess">@Model.OverprivilegedAccess</b></li>
                 </ul>
             </article>
         </div>
@@ -330,8 +328,6 @@
         setText('dashCallsToday', String(data.callsToday ?? 0));
         setText('dashViolationsTotal', String(data.policyViolationsTotal ?? 0));
         setText('dashBlockedTools', String(data.blockedTools ?? 0));
-        setText('dashUnauthorizedServers', String(data.unauthorizedServers ?? 0));
-        setText('dashOverprivilegedAccess', String(data.overprivilegedAccess ?? 0));
 
         renderChart(data.callVolumePoints || []);
         renderActivity(data.recentActivity || []);

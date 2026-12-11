@@ -28,8 +28,6 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
             callsToday = update.CallsToday,
             policyViolationsTotal = update.PolicyViolationsTotal,
             blockedTools = update.BlockedTools,
-            unauthorizedServers = update.UnauthorizedServers,
-            overprivilegedAccess = update.OverprivilegedAccess,
             topUsers = update.TopUsers.Select(u => new
             {
                 u.Subject,

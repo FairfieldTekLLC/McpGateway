@@ -46,7 +46,6 @@ public sealed class OutboundAuth(
     IHttpClientFactory factory,
     IEntraDelegatedTokenService entraTokens,
     ITokenAcquisition tokenAcquisition,
-    UpstreamOAuthService upstreamOAuth,
     IWebHostEnvironment environment,
     IMemoryCache tokenCache,
     ILogger<OutboundAuth> logger) : IOutboundAuth
@@ -191,17 +190,6 @@ public sealed class OutboundAuth(
                 request.Headers.Authorization =
                     new AuthenticationHeaderValue("Bearer", token);
 
-                return;
-            }
-
-            case AuthenticationKind.OAuthAuthorizationCode:
-            {
-                if (user?.Identity?.IsAuthenticated != true)
-                    throw new UnauthorizedAccessException(
-                        "Authenticated user required for OAuthAuthorizationCode.");
-
-                var token = await upstreamOAuth.GetAccessTokenAsync(server, user, ct);
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
                 return;
             }
 

@@ -34,13 +34,13 @@ The MVC interface lets administrators create, edit, enable, and remove upstream 
 - Microsoft Entra ID cookie sign-in protects the administration interface. Gateway administrators are explicitly assigned through database-backed user roles and active status; there is no first-user auto-admin bootstrap.
 - The MCP endpoint requires an OpenIddict-validated access token with the configured resource audience and `mcp` scope. Per-user, per-tool grants constrain search, schema retrieval, and execution.
 - OAuth authorization-code flow supports interactive consent, stored consent grants, expiry, user-managed listing, and revocation. Dynamic client registration at `/oauth/register` is optional and rate-limited; when enabled, it accepts anonymous requests without a shared key and validates redirect origins.
-- Outbound server authentication modes include no authentication, API key, bearer token, OAuth client credentials, per-user OAuth authorization code with PKCE, and delegated Entra access. Gateway-issued MCP principals and Entra cookie principals use their respective token-acquisition paths.
-- Upstream OAuth authorization uses user-scoped tokens and replay-protected state. Its refresh flow includes concurrency controls; Entra token acquisition uses a distributed SQL Server token cache.
+and delegated Entra access (On-Behalf-Of).
+- Entra token acquisition uses a distributed SQL Server token cache.
 - HTTPS is required for configured upstream and token endpoints. Outbound MCP/OAuth HTTP clients do not follow redirects, and credential names are restricted to the configured environment-secret naming pattern.
 
 ### Audit and reliability
 
-Tool execution writes an intent audit before calling an upstream server and updates the record with success or failure. An optional idempotency key can replay a stored successful result rather than repeat a side effect; concurrent duplicates are controlled by database constraints. Correlation IDs and structured logs help trace requests. Background services sweep expired MCP sessions and stale OAuth state and registration records.
+Background services sweep expired MCP sessions and stale dynamic OAuth client registrations.
 
 ### Dashboard and user experience
 

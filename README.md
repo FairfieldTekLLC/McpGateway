@@ -59,19 +59,11 @@ This README reflects the current implementation in the repository, including rec
   - `/oauth/token`
 - `/mcp` intentionally excluded by design.
 
-### Upstream OAuth (user-scoped)
-- Upstream authorization-code + PKCE flow with per-user token storage.
-- Replay-protected state nonce and cleanup job.
-- Refresh path includes:
-  - in-process locking
-  - cross-instance SQL app lock (`sp_getapplock`)
-  - rowversion/concurrency handling.
-- Connect flow is cookie-authenticated user flow (not admin-only), aligned with user token ownership.
 
 ### Data protection and key durability
 - Data Protection key-ring persisted to filesystem path:
   - `DataProtection:KeyRingPath`, or fallback `%ProgramData%/HQ.MCPGateway/DataProtection-Keys`.
-- Key-ring protected with certificate (`OAuth:EncryptionCertificateThumbprint`).
+- Key-ring protected with the OAuth encryption `.pfx` (`OAuth:EncryptionCertificateFile`, password in `OAuth:EncryptionCertificatePassword`), loaded from the app root.
 
 ### Azure AD app credential mode (secret or certificate)
 - Startup selects Azure AD app auth mode:
@@ -117,15 +109,13 @@ This README reflects the current implementation in the repository, including rec
 - `OAuth:ApprovedClientIds`
 - `OAuth:DynamicRegistrationRetentionDays`
 - `OAuth:DynamicRegistrationCleanupIntervalMinutes`
-- `OAuth:SigningCertificateThumbprint`
-- `OAuth:EncryptionCertificateThumbprint`
+- `OAuth:SigningCertificateFile` / `OAuth:SigningCertificatePassword` (`.pfx` in app root)
+- `OAuth:EncryptionCertificateFile` / `OAuth:EncryptionCertificatePassword` (`.pfx` in app root)
 
 ### `Gateway`
 - `Gateway:BaseUrl`
 - `Gateway:McpResource`
 - `Gateway:OAuthRegistrationEndpoint`
-- `Gateway:UpstreamOAuthIssuer`
-- `Gateway:UpstreamOAuthCallbackUrl`
 
 ### `DataProtection`
 - `DataProtection:KeyRingPath` (optional; fallback path used if omitted)
@@ -145,7 +135,7 @@ This README reflects the current implementation in the repository, including rec
 2. Configure `appsettings.json` (or environment/secret providers) for:
    - connection strings
    - AzureAd settings
-   - OAuth certificate thumbprints
+   - OAuth certificate files (`.pfx` in the app root) and their passwords; the setup wizard can create them
 3. Ensure required certificates are available (OpenIddict signing/encryption and Data Protection key protection).
 4. Run application; startup applies EF migrations (`Database.Migrate()`).
 

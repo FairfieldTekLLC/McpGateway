@@ -1,13 +1,15 @@
-using System.Security.Cryptography.X509Certificates;
 using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Setup;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Identity.Web;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenIddict.Server;
+using System.Threading.Tasks;
 
 namespace HQ.MCPGateway.Extensions;
 
@@ -17,6 +19,7 @@ public static class GatewayServiceCollectionExtensions
         this IServiceCollection services,
         GatewayOptions gatewayOptions,
         OAuthOptions oauthOptions,
+        string contentRoot,
         bool isDevelopment)
     {
         services.AddOpenIddict()
@@ -42,44 +45,13 @@ public static class GatewayServiceCollectionExtensions
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(30));
                 options.SetRefreshTokenLifetime(TimeSpan.FromDays(7));
 
-                var signingThumbprint = oauthOptions.SigningCertificateThumbprint;
-                if (string.IsNullOrWhiteSpace(signingThumbprint))
-                    throw new InvalidOperationException("Signing certificate thumbprint missing.");
+                var signingCertificate = OAuthCertificateLoader.LoadBase64(
+                    oauthOptions.SigningCertificateData, oauthOptions.SigningCertificatePassword, "Signing");
+                var encryptionCertificate = OAuthCertificateLoader.LoadBase64(
+                    oauthOptions.EncryptionCertificateData, oauthOptions.EncryptionCertificatePassword, "Encryption");
 
-                var encryptionThumbprint = oauthOptions.EncryptionCertificateThumbprint;
-                if (string.IsNullOrWhiteSpace(encryptionThumbprint))
-                    throw new InvalidOperationException("Encryption certificate thumbprint missing.");
-
-                using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
-                store.Open(OpenFlags.ReadOnly);
-
-                var signingCertificate = store.Certificates
-                    .Find(X509FindType.FindByThumbprint, signingThumbprint, false)
-                    .OfType<X509Certificate2>()
-                    .Single();
-
-                var encryptionCertificate = store.Certificates
-                    .Find(X509FindType.FindByThumbprint, encryptionThumbprint, false)
-                    .OfType<X509Certificate2>()
-                    .Single();
-
-                if (!signingCertificate.HasPrivateKey || !encryptionCertificate.HasPrivateKey)
-                {
-                    if (isDevelopment)
-                    {
-                        options.AddDevelopmentSigningCertificate();
-                        options.AddDevelopmentEncryptionCertificate();
-                    }
-                    else
-                    {
-                        throw new InvalidOperationException("OAuth certificate private key unavailable.");
-                    }
-                }
-                else
-                {
-                    options.AddSigningCertificate(signingCertificate);
-                    options.AddEncryptionCertificate(encryptionCertificate);
-                }
+                options.AddSigningCertificate(signingCertificate);
+                options.AddEncryptionCertificate(encryptionCertificate);
 
                 options.AddEventHandler<OpenIddictServerEvents.HandleConfigurationRequestContext>(configuration =>
                 {

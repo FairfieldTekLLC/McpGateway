@@ -1,14 +1,112 @@
 @model ServerEditorViewModel
 <h2>Register MCP server</h2>
-<form asp-action="Create" method="post">
+<style>
+    .server-form { max-width: 640px; display: grid; gap: 16px; }
+    .server-form .field { display: flex; flex-direction: column; gap: 6px; }
+    .server-form .field-label { display: flex; align-items: center; gap: 6px; font-weight: 600; line-height: 1.4; }
+    .server-form .field-label > label { display: inline-block; margin: 0; line-height: 1.4; }
+    .server-form input, .server-form select {
+        padding: 6px 8px; border: 1px solid #c8ccd0; border-radius: 4px;
+        max-width: 100%; box-sizing: border-box; font: inherit;
+    }
+    .server-form .checkbox-row { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .server-form button {
+        justify-self: start; padding: 8px 18px; border: none; border-radius: 4px;
+        background: #0078d4; color: #fff; cursor: pointer; font: inherit;
+    }
+    .server-form button:hover { background: #106ebe; }
+    .field-help { position: relative; }
+    .field-help summary { cursor: pointer; list-style: none; line-height: 1.4; display: block; }
+    .field-help summary::-webkit-details-marker { display: none; }
+    .field-help p { display: none; }
+    .field-help[open] p {
+        display: block; position: absolute; z-index: 10; top: 1.8em; left: 0; width: 340px;
+        margin: 0; padding: 10px 12px; background: #fff; border: 1px solid #d0d7de;
+        border-radius: 6px; box-shadow: 0 4px 12px rgba(0, 0, 0, .15);
+        font-weight: normal; font-size: .9rem; color: #333;
+    }
+    .setup-help {
+        background: #f3f8fd; border: 1px solid #c7dcf2; border-left: 4px solid #0078d4;
+        border-radius: 6px; padding: 12px 16px; margin-bottom: 20px; max-width: 640px;
+    }
+    .setup-help h3 { margin: 0 0 8px; font-size: 1.05rem; }
+    .setup-help ol { margin: 0 0 8px; padding-left: 20px; }
+    .setup-help li { margin-bottom: 6px; }
+    .setup-help p { margin: 0; color: #555; }
+</style>
+<div class="setup-help">
+    <h3>Before you register a server</h3>
+    <ol>
+        <li><strong>Register the MCP server in Entra.</strong> In the Azure portal, create an app registration for the server. Under <em>Expose an API</em>, set an Application ID URI and add a scope (for example, <code>Mcp.Access</code>).</li>
+        <li><strong>Grant the gateway access.</strong> On the gateway app registration (HQ.MCPGateway), open <em>API permissions</em>, select <em>Add a permission</em> &gt; <em>My APIs</em>, and choose the server scope as a <em>Delegated</em> permission.</li>
+        <li><strong>Grant consent.</strong> Select <em>Grant admin consent</em> for the tenant, or confirm that users can consent individually.</li>
+        <li><strong>Enter the values below.</strong> Use the server endpoint, the token endpoint, the gateway client ID, and the scope from step 1. Use the credential variable name only in development.</li>
+    </ol>
+    <p>Each new server requires steps 1 through 3. Changes to tenant-wide consent can revoke existing grants.</p>
+</div>
+<form class="server-form" asp-action="Create" method="post">
     <div asp-validation-summary="All"></div>
-    <label asp-for="Name"></label><input asp-for="Name" required/>
-    <label asp-for="Endpoint"></label><input asp-for="Endpoint" type="url" required size="65"/>
-    <label asp-for="Authentication"></label><select asp-for="Authentication" asp-items="Html.GetEnumSelectList<AuthenticationKind>()"></select>
-    <label asp-for="TokenEndpoint"></label><input asp-for="TokenEndpoint" size="65"/>
-    <label asp-for="ClientId"></label><input asp-for="ClientId"/>
-    <label asp-for="Scope"></label><input asp-for="Scope"/>
-    <label asp-for="CredentialSecretName">Credential environment variable name (development only, prefix MCPGATEWAY_SECRET_)</label><input asp-for="CredentialSecretName"/>
-    <label asp-for="HeaderName"></label><input asp-for="HeaderName"/>
-    <label><input asp-for="Enabled"/> Enabled</label><button type="submit">Register</button>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="Name"></label>
+            <details class="field-help"><summary title="Show help for Name">💡</summary><p>A unique display name for this MCP server, as it appears in the gateway dashboard.</p></details>
+        </div>
+        <input asp-for="Name" required placeholder="e.g. SharePoint MCP"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="Endpoint"></label>
+            <details class="field-help"><summary title="Show help for Endpoint">💡</summary><p>The full URL of the MCP server, including https://. The gateway forwards tool calls to this address.</p></details>
+        </div>
+        <input asp-for="Endpoint" type="url" required size="65" placeholder="e.g. https://mcp.contoso.com/mcp"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="Authentication"></label>
+            <details class="field-help"><summary title="Show help for Authentication">💡</summary><p>How the gateway authenticates to this server. Choose the option that matches how the server's Entra app registration is configured.</p></details>
+        </div>
+        <select asp-for="Authentication" asp-items="Html.GetEnumSelectList<AuthenticationKind>()"></select>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="TokenEndpoint"></label>
+            <details class="field-help"><summary title="Show help for Token Endpoint">💡</summary><p>The Entra token endpoint used to obtain access tokens, for example https://login.microsoftonline.com/{tenant-id}/oauth2/v2.0/token.</p></details>
+        </div>
+        <input asp-for="TokenEndpoint" size="65" placeholder="e.g. https://login.microsoftonline.com/{tenant-id}/oauth2/v2.0/token"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="ClientId"></label>
+            <details class="field-help"><summary title="Show help for Client ID">💡</summary><p>The Application (client) ID of the app registration the gateway uses to request tokens for this server.</p></details>
+        </div>
+        <input asp-for="ClientId" placeholder="e.g. 00000000-0000-0000-0000-000000000000"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="Scope"></label>
+            <details class="field-help"><summary title="Show help for Scope">💡</summary><p>The API scope the gateway requests, for example api://{server-app-id}/Mcp.Access. It must match a scope exposed under Expose an API and granted to the gateway.</p></details>
+        </div>
+        <input asp-for="Scope" placeholder="e.g. api://{server-app-id}/Mcp.Access"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="CredentialSecretName">Credential environment variable name (development only, prefix MCPGATEWAY_SECRET_)</label>
+            <details class="field-help"><summary title="Show help for Credential environment variable name">💡</summary><p>Development only. The name of an environment variable, without the MCPGATEWAY_SECRET_ prefix, that holds the client secret. Use certificates or a secret store in production.</p></details>
+        </div>
+        <input asp-for="CredentialSecretName" placeholder="e.g. SHAREPOINT_CLIENT_SECRET"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label asp-for="HeaderName"></label>
+            <details class="field-help"><summary title="Show help for Header Name">💡</summary><p>Optional. The HTTP header name used to send credentials to the server, if it expects a header other than Authorization.</p></details>
+        </div>
+        <input asp-for="HeaderName" placeholder="e.g. Authorization"/>
+    </div>
+    <div class="field">
+        <div class="field-label">
+            <label class="checkbox-row"><input asp-for="Enabled"/> Enabled</label>
+            <details class="field-help"><summary title="Show help for Enabled">💡</summary><p>When checked, the gateway routes requests to this server. Uncheck to register the server without making it available.</p></details>
+        </div>
+    </div>
+    <button type="submit">Register</button>
 </form>
