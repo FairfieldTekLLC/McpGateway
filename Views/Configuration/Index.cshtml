@@ -1,0 +1,268 @@
+@model HQ.MCPGateway.Models.ConfigurationPageModel
+
+<h2>Configuration</h2>
+
+<p>
+    All stored settings are shown in plain text. Settings read at startup (Kestrel, data protection, Entra ID,
+    OAuth certificates, connection string) take effect after a restart.
+</p>
+
+@if (Model.RestartRequired)
+{
+    <div class="banner banner-warning" role="alert">
+        <span>Configuration changed. Restart the gateway for all changes to take effect.</span>
+        <form asp-action="Restart" method="post" style="display:inline">
+            @Html.AntiForgeryToken()
+            <button type="submit">Restart gateway</button>
+        </form>
+    </div>
+}
+
+@if (!string.IsNullOrEmpty(Model.Notice))
+{
+    <p class="notice">@Model.Notice</p>
+}
+
+@if (Model.Errors.Count > 0)
+{
+    <div class="banner banner-error">
+        <ul>
+            @foreach (var error in Model.Errors)
+            {
+                <li>@error</li>
+            }
+        </ul>
+    </div>
+}
+
+@if (Model.Warnings.Count > 0)
+{
+    <div class="banner banner-warning">
+        <p>Saved, but the following settings failed validation:</p>
+        <ul>
+            @foreach (var warning in Model.Warnings)
+            {
+                <li>@warning</li>
+            }
+        </ul>
+    </div>
+}
+
+<form asp-action="Save" method="post">
+    @Html.AntiForgeryToken()
+
+    <table class="config-table">
+        <thead>
+            <tr>
+                <th>Delete</th>
+                <th>Key</th>
+                <th>Value</th>
+                <th>Source</th>
+            </tr>
+        </thead>
+        <tbody>
+        @for (var i = 0; i < Model.Rows.Count; i++)
+        {
+            var row = Model.Rows[i];
+            <tr>
+                <td>
+                    @if (!row.IsNew)
+                    {
+                        <input type="checkbox" asp-for="Rows[i].Delete" />
+                    }
+                </td>
+                <td>
+                    <input type="hidden" asp-for="Rows[i].IsNew" />
+                    @if (row.IsNew)
+                    {
+                        <input asp-for="Rows[i].Key" placeholder="Section:Name" />
+                    }
+                    else
+                    {
+                        <input asp-for="Rows[i].Key" readonly />
+                    }
+                </td>
+                <td>
+                    @if (row.Key.EndsWith("CertificateFile", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var pwKey = row.Key[..^"CertificateFile".Length] + "CertificatePassword";
+                        var options = Model.CertificateFiles.ToList();
+                        if (!string.IsNullOrEmpty(row.Value) && !options.Contains(row.Value, StringComparer.OrdinalIgnoreCase))
+                        {
+                            options.Insert(0, row.Value);
+                        }
+                        <div class="cert-cell" data-file-key="@row.Key" data-password-key="@pwKey">
+                            <select asp-for="Rows[i].Value">
+                                <option value="">(none)</option>
+                                @foreach (var file in options)
+                                {
+                                    <option value="@file">@file</option>
+                                }
+                            </select>
+                            <button type="button" class="cert-new">New</button>
+                            <button type="button" class="cert-download">Download .cer</button>
+                        </div>
+                    }
+                    else
+                    {
+                        <textarea asp-for="Rows[i].Value" class="config-value" rows="1"></textarea>
+                    }
+                </td>
+                <td>
+                    @if (row.IsNew)
+                    {
+                        <select asp-for="Rows[i].Source">
+                            <option value="@HQ.MCPGateway.Models.ConfigurationSources.Database">Database</option>
+                            <option value="@HQ.MCPGateway.Models.ConfigurationSources.File">appsettings.json</option>
+                        </select>
+                    }
+                    else
+                    {
+                        <input type="hidden" asp-for="Rows[i].Source" />
+                        <span>@(row.Source == HQ.MCPGateway.Models.ConfigurationSources.File ? "appsettings.json" : "Database")</span>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    <p>
+        To add a setting, fill in a blank row. New settings are stored in the database by default.
+        ConnectionStrings:* settings are always written to appsettings.json.
+    </p>
+
+    <button type="submit">Save configuration</button>
+</form>
+
+<dialog id="certDialog">
+    <h3>New certificate</h3>
+    <p>
+        Creates a self-signed .pfx in the app root, selects it in the dropdown, and fills in the password.
+        Click Save configuration to keep the change.
+    </p>
+    <p><label>Subject name <input type="text" id="certSubject" /></label></p>
+    <p><label>Password <input type="password" id="certPassword" autocomplete="new-password" /></label></p>
+    <p><label>Expires on <input type="date" id="certExpires" /></label></p>
+    <div id="certError" class="banner banner-error" hidden></div>
+    <p>
+        <button type="button" id="certCreate">Create</button>
+        <button type="button" id="certCancel" class="secondary">Cancel</button>
+    </p>
+</dialog>
+
+<script>
+(function () {
+    const dialog = document.getElementById('certDialog');
+    const subjectInput = document.getElementById('certSubject');
+    const passwordInput = document.getElementById('certPassword');
+    const expiresInput = document.getElementById('certExpires');
+    const errorBox = document.getElementById('certError');
+    let target = null;
+
+    const token = () => document.querySelector('input[name="__RequestVerificationToken"]').value;
+
+    function findValueByKey(key) {
+        const keyInput = [...document.querySelectorAll('input[name$=".Key"]')]
+            .find(i => i.value.trim().toLowerCase() === key.toLowerCase());
+        return keyInput ? keyInput.closest('tr').querySelector('textarea') : null;
+    }
+
+    function showError(message) {
+        errorBox.textContent = message;
+        errorBox.hidden = false;
+    }
+
+    document.querySelectorAll('.cert-new').forEach(btn => btn.addEventListener('click', () => {
+        target = btn.closest('.cert-cell');
+        subjectInput.value = 'HQ-MCPGateway-' + target.dataset.fileKey.replace(/[^A-Za-z0-9]/g, '');
+        passwordInput.value = '';
+        const fiveYears = new Date();
+        fiveYears.setFullYear(fiveYears.getFullYear() + 5);
+        expiresInput.value = fiveYears.toISOString().slice(0, 10);
+        errorBox.hidden = true;
+        dialog.showModal();
+    }));
+
+    document.getElementById('certCancel').addEventListener('click', () => dialog.close());
+
+    document.getElementById('certCreate').addEventListener('click', async () => {
+        if (!target) return;
+        const body = new URLSearchParams({
+            fileKey: target.dataset.fileKey,
+            subject: subjectInput.value,
+            password: passwordInput.value,
+            expiresOn: expiresInput.value,
+            __RequestVerificationToken: token()
+        });
+        const res = await fetch('/Configuration/CreateCertificate', {
+            method: 'POST',
+            body,
+            credentials: 'same-origin'
+        });
+        if (!res.ok) {
+            showError(await res.text());
+            return;
+        }
+        const data = await res.json();
+
+        let passwordBox = findValueByKey(data.passwordKey);
+        if (!passwordBox) {
+            const blankKey = [...document.querySelectorAll('input[name$=".Key"]')]
+                .find(i => !i.readOnly && i.value.trim() === '');
+            if (!blankKey) {
+                showError('No blank row is available for ' + data.passwordKey + '. Save first, then create the certificate again.');
+                return;
+            }
+            blankKey.value = data.passwordKey;
+            passwordBox = blankKey.closest('tr').querySelector('textarea');
+        }
+        passwordBox.value = passwordInput.value;
+
+        const select = target.querySelector('select');
+        if (![...select.options].some(o => o.value === data.fileName)) {
+            select.add(new Option(data.fileName, data.fileName));
+        }
+        select.value = data.fileName;
+        passwordInput.value = '';
+        dialog.close();
+    });
+
+    document.querySelectorAll('.cert-download').forEach(btn => btn.addEventListener('click', async () => {
+        const cell = btn.closest('.cert-cell');
+        const fileName = cell.querySelector('select').value;
+        if (!fileName) {
+            alert('Select a certificate file first.');
+            return;
+        }
+        const passwordBox = findValueByKey(cell.dataset.passwordKey);
+        const password = passwordBox ? passwordBox.value : '';
+        if (!password) {
+            alert('Enter the password for this certificate in its password row first.');
+            return;
+        }
+        const body = new URLSearchParams({
+            fileName,
+            password,
+            __RequestVerificationToken: token()
+        });
+        const res = await fetch('/Configuration/DownloadCertificate', {
+            method: 'POST',
+            body,
+            credentials: 'same-origin'
+        });
+        if (!res.ok) {
+            alert(await res.text());
+            return;
+        }
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName.replace(/\.pfx$/i, '.cer');
+        document.body.append(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+    }));
+})();
+</script>

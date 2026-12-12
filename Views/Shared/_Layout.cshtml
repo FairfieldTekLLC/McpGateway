@@ -23,6 +23,7 @@
             <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/Grants", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Grants" asp-action="Index">Tool Grants</a>
             <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/oauth/consents", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="OAuth" asp-action="Consents">My Consents</a>
             <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/SecurityUsers", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="SecurityUsers" asp-action="Index">Logged-in Users</a>
+            <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/Configuration", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Configuration" asp-action="Index">Configuration</a>
         </nav>
 
         @if (User.Identity?.IsAuthenticated == true)

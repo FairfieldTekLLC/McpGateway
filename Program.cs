@@ -135,6 +135,7 @@ builder.Services.AddGatewayOAuth(
 builder.Services.AddGatewayAuthentication(builder.Configuration, gatewayOptions);
 
 builder.Services.AddScoped<SecurityUserService>();
+builder.Services.AddScoped<AppConfigurationService>();
 builder.Services.AddScoped<IClaimsTransformation, DbSecurityClaimsTransformation>();
 builder.Services.AddScoped<IMcpToolRegistry, McpToolRegistry>();
 builder.Services.AddScoped<IMcpDispatcher, McpDispatcher>();
