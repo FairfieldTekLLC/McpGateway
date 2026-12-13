@@ -3,7 +3,7 @@
 ASP.NET Core 10 MVC gateway that acts as both an MCP server and outbound MCP client.
 
 <p align="center">
-  ![HQ.MCPGateway Administration Dashboard](pictures/dashboard.png)
+  <img src="pictures/dashboard.png" alt="MCP Gateway Dashboard" width="800">
 </p>
 
 ## Current status
