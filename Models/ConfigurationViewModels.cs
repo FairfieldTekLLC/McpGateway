@@ -41,7 +41,7 @@ public sealed class ConfigurationPageModel
     public List<string> Warnings { get; set; } = [];
 
     /// <summary>
-    /// Certificate file names (.pfx) available in the content root, used for certificate dropdowns.
+    /// Certificate file names (.pfx) available in the gateway data folder, used for certificate dropdowns.
     /// </summary>
     public List<string> CertificateFiles { get; set; } = [];
 }

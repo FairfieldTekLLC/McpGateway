@@ -15,15 +15,19 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
-// Temporary diagnostics: record any unhandled startup exception to a file next to the app.
+// Temporary diagnostics: record any unhandled startup exception to a file in the gateway data folder.
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
 {
     File.AppendAllText(
-        Path.Combine(AppContext.BaseDirectory, "startup-error.txt"),
+        AppDataPaths.GetFilePath("startup-error.txt"),
         $"{DateTime.Now:O}{Environment.NewLine}{e.ExceptionObject}{Environment.NewLine}{Environment.NewLine}");
 };
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Writable settings (connection string, database provider) live in the gateway data folder and
+// override the appsettings.json that ships with the app.
+builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);
 
 // Only ConnectionStrings:Gateway
 // dbo.AppSettings and layered on top of the file-based configuration.
@@ -43,6 +47,7 @@ if (startupProblems.Count > 0)
 {
     await SetupMode.RunAsync(args, startupProblems);
     builder = WebApplication.CreateBuilder(args);
+    builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);
     builder.Configuration.AddInMemoryCollection(
         await DatabaseSettings.LoadAsync(
             builder.Configuration.GetDatabaseProvider(),

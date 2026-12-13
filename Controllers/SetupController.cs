@@ -19,7 +19,7 @@ namespace HQ.MCPGateway.Controllers;
 [Route("setup")]
 public sealed class SetupController(IConfiguration configuration, IWebHostEnvironment environment) : Controller
 {
-    private string SettingsPath => Path.Combine(environment.ContentRootPath, "appsettings.json");
+    private static string SettingsPath => AppDataPaths.SettingsFile;
 
     [HttpGet("")]
     public async Task<IActionResult> Index(CancellationToken ct)
@@ -273,7 +273,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             return View("Step", model);
         }
 
-        // Connection strings and the database provider stay in appsettings.json because they are needed before the database can be opened.
+        // Connection strings and the database provider stay in the data-folder appsettings.json because they are needed before the database can be opened.
         // Everything else is saved to dbo.AppSettings.
         var fileUpdates = updates
             .Where(u => u.Key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase)
@@ -302,9 +302,9 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Temporary diagnostics: record the save failure next to the app.
+                // Temporary diagnostics: record the save failure in the gateway data folder.
                 System.IO.File.AppendAllText(
-                    Path.Combine(environment.ContentRootPath, "setup-save-error.txt"),
+                    AppDataPaths.GetFilePath("setup-save-error.txt"),
                     $"{DateTime.Now:O}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
                 model.Errors.Add($"Could not save settings: {ex.Message}");
                 PopulateOptions(model, definition);
@@ -331,7 +331,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
     }
 
     /// <summary>
-    /// Reads the live configuration with appsettings.json values layered on top, so saved changes are seen immediately.
+    /// Reads the live configuration with appsettings.json (shipped and data-folder) values layered on top, so saved changes are seen immediately.
     /// </summary>
     private async Task<IConfiguration> ReadSettingsAsync(CancellationToken ct)
     {
@@ -339,6 +339,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             .SetBasePath(environment.ContentRootPath)
             .AddConfiguration(configuration)
             .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
+            .AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false)
             .Build();
 
         var stored = await DatabaseSettings.LoadAsync(

@@ -13,6 +13,7 @@ public static class SetupMode
     public static async Task RunAsync(string[] args, IReadOnlyDictionary<string, string> problems)
     {
         var builder = WebApplication.CreateBuilder(args);
+        builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);
         builder.Services.AddSingleton<SetupCompletion>();
         builder.Services.AddControllersWithViews();
 

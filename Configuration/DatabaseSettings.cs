@@ -8,7 +8,7 @@ namespace HQ.MCPGateway.Configuration;
 /// <summary>
 /// Persists application settings in <c>dbo.AppSettings</c> through EF Core, so the same code works for
 /// every supported <see cref="DatabaseProvider"/>. Only <c>ConnectionStrings:Gateway</c>
-/// remains in appsettings.json, because it is required before the database can be opened.
+/// remains in the data-folder appsettings.json, because it is required before the database can be opened.
 /// Keys use colon-separated configuration paths; arrays are stored as <c>Key:0</c>, <c>Key:1</c>, ...
 /// </summary>
 public static class DatabaseSettings

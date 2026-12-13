@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace HQ.MCPGateway.Setup;
 
 /// <summary>
-/// Writes setup values into appsettings.json using colon-separated keys.
+/// Writes setup values into the data-folder appsettings.json using colon-separated keys.
 /// </summary>
 public static class AppSettingsWriter
 {

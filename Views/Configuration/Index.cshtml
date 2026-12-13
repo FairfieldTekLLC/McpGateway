@@ -129,7 +129,7 @@
 
     <p>
         To add a setting, fill in a blank row. New settings are stored in the database by default.
-        ConnectionStrings:* settings are always written to appsettings.json.
+        ConnectionStrings:* settings are always written to appsettings.json in the gateway data folder.
     </p>
 
     <button type="submit">Save configuration</button>
@@ -138,7 +138,7 @@
 <dialog id="certDialog">
     <h3>New certificate</h3>
     <p>
-        Creates a self-signed .pfx in the app root, selects it in the dropdown, and fills in the password.
+        Creates a self-signed .pfx in the gateway data folder, selects it in the dropdown, and fills in the password.
         Click Save configuration to keep the change.
     </p>
     <p><label>Subject name <input type="text" id="certSubject" /></label></p>

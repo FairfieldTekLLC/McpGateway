@@ -7,11 +7,11 @@ namespace HQ.MCPGateway.Setup;
 public sealed record SetupOption(string Value, string Label);
 
 /// <summary>
-/// Lists and creates certificates for the setup wizard. Created certificates are saved as .pfx files in the app root.
+/// Lists and creates certificates for the setup wizard. Created certificates are saved as .pfx files in the gateway data folder.
 /// </summary>
 public static class SetupCertificates
 {
-    /// <summary>Lists .pfx files in the app root as file choices.</summary>
+    /// <summary>Lists .pfx files in the gateway data folder as file choices.</summary>
     public static List<SetupOption> ListPfxFiles(string contentRoot)
     {
         return Directory.EnumerateFiles(contentRoot, "*.pfx", SearchOption.TopDirectoryOnly)
@@ -23,7 +23,7 @@ public static class SetupCertificates
     }
 
     /// <summary>
-    /// Creates a self-signed certificate, saves it as a .pfx in the app root, and returns the file name.
+    /// Creates a self-signed certificate, saves it as a .pfx in the gateway data folder, and returns the file name.
     /// </summary>
     public static string CreateSelfSignedPfx(string contentRoot, string subjectName, string password, DateOnly expiresOn)
     {

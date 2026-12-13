@@ -13,7 +13,7 @@ public sealed class OAuthOptions
     // Upper bound on stored dynamic registrations; new registrations are refused once it is reached.
     public int MaxDynamicRegistrations { get; set; } = 1000;
 
-    // .pfx file names, relative to the app root (content root).
+    // .pfx file names, in the gateway data folder (see AppDataPaths.Root).
     public string SigningCertificateFile { get; set; } = string.Empty;
     public string SigningCertificatePassword { get; set; } = string.Empty;
 

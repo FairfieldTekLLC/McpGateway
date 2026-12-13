@@ -18,6 +18,7 @@ public sealed class GatewayDbFactory
             .AddJsonFile(
                 $"appsettings.{environment}.json",
                 true)
+            .AddJsonFile(HQ.MCPGateway.Setup.AppDataPaths.SettingsFile, true)
             .AddEnvironmentVariables()
             .Build();
 

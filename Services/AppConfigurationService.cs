@@ -9,7 +9,7 @@ namespace HQ.MCPGateway.Services;
 
 /// <summary>
 /// Reads and writes every stored setting. Database-backed settings go to dbo.AppSettings;
-/// ConnectionStrings:* always go to appsettings.json, because the connection string is needed before the database opens.
+/// ConnectionStrings:* always go to the data-folder appsettings.json, because the connection string is needed before the database opens.
 /// </summary>
 public sealed class AppConfigurationService(
     IConfiguration configuration,
@@ -24,7 +24,11 @@ public sealed class AppConfigurationService(
 
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
-    private string SettingsPath => Path.Combine(environment.ContentRootPath, "appsettings.json");
+    // Shipped, read-only defaults.
+        private string BaseSettingsPath => Path.Combine(environment.ContentRootPath, "appsettings.json");
+
+        // Writable overrides in the gateway data folder.
+        private static string SettingsPath => AppDataPaths.SettingsFile;
 
     private string ConnectionString => configuration.GetConnectionString("Gateway") ?? string.Empty;
 
@@ -165,12 +169,19 @@ public sealed class AppConfigurationService(
 
     private IEnumerable<KeyValuePair<string, string?>> ReadFileSettings()
     {
-        var result = new List<KeyValuePair<string, string?>>();
-        if (!File.Exists(SettingsPath)) return result;
+        // Shipped defaults first, then the data-folder overrides on top.
+        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in new[] { BaseSettingsPath, SettingsPath })
+        {
+            if (!File.Exists(path)) continue;
 
-        var root = JsonNode.Parse(File.ReadAllText(SettingsPath), null, ReadOptions);
-        Flatten(string.Empty, root, result);
-        return result;
+            var flat = new List<KeyValuePair<string, string?>>();
+            Flatten(string.Empty, JsonNode.Parse(File.ReadAllText(path), null, ReadOptions), flat);
+            foreach (var (key, value) in flat)
+                merged[key] = value;
+        }
+
+        return merged.ToList();
     }
 
     private static void Flatten(string prefix, JsonNode? node, List<KeyValuePair<string, string?>> result)

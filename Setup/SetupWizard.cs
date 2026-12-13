@@ -32,13 +32,13 @@ public static class SetupWizard
                     "Database type",
                     SetupFieldKind.Select,
                     true,
-                    "Choose SQL Server or SQLite. Saved to appsettings.json because it is needed before the database is opened."),
+                    "Choose SQL Server or SQLite. Saved to appsettings.json in the gateway data folder because it is needed before the database is opened."),
                 new SetupField(
                     "ConnectionStrings:Gateway",
                     "Gateway connection string",
                     SetupFieldKind.Text,
                     true,
-                    "Connection string for the selected database type. Edit the value shown, including credentials if used. For SQLite, leave blank to use HQ.MCPGateway.db in the app data folder (C:\\ProgramData\\HQ.MCPGateway).",
+                    "Connection string for the selected database type. Edit the value shown, including credentials if used. For SQLite, leave blank to use HQ.MCPGateway.db in the app data folder (C:\\ProgramData\\HQ.MCPGateway on Windows, /var/lib/HQ.MCPGateway on Linux, or the HQ_MCPGATEWAY_DATA_PATH folder).",
                     "Server=localhost;Database=HQ.MCPGateway;Trusted_Connection=True;TrustServerCertificate=True;")
             ]),
 
@@ -61,7 +61,7 @@ public static class SetupWizard
                 new SetupField("AzureAd:ClientSecret", "Client secret", SetupFieldKind.Secret, false,
                     "Required unless a client certificate file is provided. Leave blank to keep the existing value."),
                 new SetupField("AzureAd:ClientCertificateFile", "Client certificate file", SetupFieldKind.CertificateFile, false,
-                    "Select a .pfx in the app data folder (C:\\ProgramData\\HQ.MCPGateway), or create one (saved there). Preferred over the secret when present."),
+                    "Select a .pfx in the app data folder (C:\\ProgramData\\HQ.MCPGateway on Windows, /var/lib/HQ.MCPGateway on Linux, or the HQ_MCPGATEWAY_DATA_PATH folder), or create one (saved there). Preferred over the secret when present."),
                 new SetupField("AzureAd:ClientCertificatePassword", "Client certificate password", SetupFieldKind.Secret, false,
                     "Password for the certificate, if any. Leave blank to keep the existing value."),
                 new SetupField("AzureAd:GraphUserReadScope", "Graph user read scope", SetupFieldKind.Text, true,

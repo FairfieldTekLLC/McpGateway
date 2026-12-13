@@ -83,7 +83,7 @@ public sealed class ConfigurationController(
     }
 
     /// <summary>
-    /// Creates a self-signed .pfx in the content root. The caller populates the file and password fields in the form.
+    /// Creates a self-signed .pfx in the gateway data folder. The caller populates the file and password fields in the form.
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]

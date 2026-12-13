@@ -59,7 +59,7 @@
                 <li>Copy the <strong>Application (client) ID</strong> and <strong>Directory (tenant) ID</strong> into the fields above.</li>
                 <li>Under <strong>Authentication</strong>, add a Web redirect URI of <code>{gateway base URL}@Model.Values.GetValueOrDefault("AzureAd:CallbackPath", "/signin-oidc")</code>.</li>
                 <li>Under <strong>Certificates &amp; secrets</strong>, choose <strong>Upload certificate</strong> and upload the <code>.cer</code> file from the download link below. Entra stores only the public key.</li>
-                <li>Keep the matching <code>.pfx</code> in the app root. The gateway uses it with its password to prove its identity.</li>
+                <li>Keep the matching <code>.pfx</code> in the gateway data folder. The gateway uses it with its password to prove its identity.</li>
             </ol>
             @if (!string.IsNullOrEmpty(Model.Values.GetValueOrDefault("AzureAd:ClientCertificateFile")))
             {
@@ -91,7 +91,7 @@
                         break;
                     case SetupFieldKind.CertificateFile:
                         <select id="@field.Key" name="@field.Key">
-                            <option value="">-- Select a .pfx in the app root --</option>
+                            <option value="">-- Select a .pfx in the data folder --</option>
                             @foreach (var option in Model.Options.GetValueOrDefault(field.Key) ?? [])
                             {
                                 <option value="@option.Value" selected="@(string.Equals(option.Value, value, StringComparison.OrdinalIgnoreCase))">@option.Label</option>
@@ -126,7 +126,7 @@
     @foreach (var field in Model.Definition.Fields.Where(f => f.Kind == SetupFieldKind.CertificateFile))
     {
         <div class="create">
-            <strong>@field.Label: create a .pfx saved to the app root</strong>
+            <strong>@field.Label: create a .pfx saved to the data folder</strong>
             <input type="text" form="setupForm" name="subject" placeholder="Subject name, e.g. gateway-oauth" />
             <input type="password" form="setupForm" name="newCertPassword" placeholder="Password for the new .pfx" autocomplete="new-password" />
             <label>Expires on
