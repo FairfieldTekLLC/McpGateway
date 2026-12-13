@@ -10,6 +10,9 @@ public sealed class OAuthOptions
     public int DynamicRegistrationRetentionDays { get; set; } = 30;
     public int DynamicRegistrationCleanupIntervalMinutes { get; set; } = 60;
 
+    // Upper bound on stored dynamic registrations; new registrations are refused once it is reached.
+    public int MaxDynamicRegistrations { get; set; } = 1000;
+
     // .pfx file names, relative to the app root (content root).
     public string SigningCertificateFile { get; set; } = string.Empty;
     public string SigningCertificatePassword { get; set; } = string.Empty;

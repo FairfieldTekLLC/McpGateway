@@ -16,7 +16,11 @@
 <body>
 <header>
     <h1>HQ.MCPGateway</h1>
-    <div class="taskbar">
+    <div class="taskbar" id="taskbar">
+        <button type="button" class="taskbar-toggle" id="taskbarToggle" aria-label="Toggle navigation menu" aria-controls="taskbarMenu" aria-expanded="false">
+            <span class="taskbar-toggle-bar"></span><span class="taskbar-toggle-bar"></span><span class="taskbar-toggle-bar"></span>
+        </button>
+        <div class="taskbar-menu" id="taskbarMenu">
         <nav class="taskbar-nav">
             <a class="taskbar-link @(Context.Request.Path.Equals("/", StringComparison.OrdinalIgnoreCase) || Context.Request.Path.StartsWithSegments("/Home", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Home" asp-action="Index">Dashboard</a>
             <a class="taskbar-link @(Context.Request.Path.StartsWithSegments("/Servers", StringComparison.OrdinalIgnoreCase) ? "is-active" : "")" asp-controller="Servers" asp-action="Index">MCP Servers</a>
@@ -38,6 +42,7 @@
                 <input type="hidden" name="returnUrl" value="@Context.Request.Path@Context.Request.QueryString" />
             </form>
         }
+        </div>
     </div>
 </header><main>@RenderBody()</main>
 <script src="~/js/app.js" asp-append-version="true"></script>

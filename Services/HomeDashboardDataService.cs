@@ -1,21 +1,69 @@
+using System.Linq.Expressions;
 using HQ.MCPGateway.Data;
 using HQ.MCPGateway.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Services;
 
-public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataService
+public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rateLimits) : IHomeDashboardDataService
 {
+    private const string EventStarted = "TOOLS_CALL_STARTED";
+    private const string EventCompleted = "TOOLS_CALL_COMPLETED";
+    private const string EventFailed = "TOOLS_CALL_FAILED";
+    private const string EventInDoubt = "TOOLS_CALL_IN_DOUBT";
+
+    // The activity log only shows the latest rows, so the search scans a bounded window.
+    private const int RecentActivityScanLimit = 500;
+    private const int RecentActivityRows = 12;
+
+    // A server answering fewer than this share of today's calls is shown as degraded.
+    private const double DegradedAvailabilityPercent = 95.0;
+
+    // Slim projection: leaves the large ResultJson/ContextJson columns in the database.
+    private sealed record CallRow(
+        DateTimeOffset OccurredAt,
+        string PrincipalObjectId,
+        int ToolId,
+        bool Success,
+        string? EventCode,
+        string? ErrorCode,
+        long? DurationMs,
+        long? RequestBytes,
+        long? ResponseBytes,
+        bool? UpstreamResponded);
+
+    private static readonly Expression<Func<ExecutionAudit, CallRow>> ToCallRow = a => new CallRow(
+        a.OccurredAt,
+        a.PrincipalObjectId,
+        a.ToolId!.Value,
+        a.Success,
+        a.EventCode,
+        a.ErrorCode,
+        a.DurationMs,
+        a.RequestBytes,
+        a.ResponseBytes,
+        a.UpstreamResponded);
+
     public async Task<HomeDashboardViewModel> BuildAsync(string? query, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
         var dayStartUtc = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
+        var recentCutoff = dayStartUtc.AddDays(-1);
 
-        var recentAudits = await db.Audits
+        // Every tool-call row of the current UTC day. All "today" metrics are computed from this one set,
+        // so they share the same window and are not capped.
+        var todayCalls = await db.Audits
             .AsNoTracking()
-            .Where(a => a.OccurredAt >= dayStartUtc.AddDays(-1))
+            .Where(a => a.OccurredAt >= dayStartUtc && a.ToolId.HasValue)
+            .Select(ToCallRow)
+            .ToListAsync(ct);
+
+        var recentCalls = await db.Audits
+            .AsNoTracking()
+            .Where(a => a.OccurredAt >= recentCutoff && a.ToolId.HasValue)
             .OrderByDescending(a => a.OccurredAt)
-            .Take(500)
+            .Take(RecentActivityScanLimit)
+            .Select(ToCallRow)
             .ToListAsync(ct);
 
         var users = await db.SecurityUsers
@@ -24,41 +72,58 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
 
         var servers = await db.Servers
             .AsNoTracking()
-            .ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+            .Select(s => new { s.Id, s.Name, s.Enabled })
+            .ToListAsync(ct);
 
         var tools = await db.Tools
             .AsNoTracking()
             .Select(t => new { t.Id, t.Name, t.McpServerId })
             .ToListAsync(ct);
 
+        var serverNames = servers.ToDictionary(s => s.Id, s => s.Name);
         var toolMap = tools.ToDictionary(t => t.Id, t => (t.Name, t.McpServerId));
         var userMap = users.ToDictionary(u => u.Subject, u =>
             string.IsNullOrWhiteSpace(u.DisplayName) ? u.Subject : u.DisplayName!);
 
-        var callsToday = recentAudits.Count(a =>
-            a.OccurredAt >= dayStartUtc &&
-            string.Equals(a.EventCode, "TOOLS_CALL_COMPLETED", StringComparison.OrdinalIgnoreCase));
+        string UserLabel(string principal)
+        {
+            return userMap.TryGetValue(principal, out var label) ? label : principal;
+        }
+
+        (string Tool, string Server) Describe(int toolId)
+        {
+            if (!toolMap.TryGetValue(toolId, out var toolInfo))
+                return ("(n/a)", "Unknown Server");
+
+            return (toolInfo.Name,
+                serverNames.TryGetValue(toolInfo.McpServerId, out var serverName) ? serverName : "Unknown Server");
+        }
 
         var activeConnectionCutoff = now.AddMinutes(-10);
         var activeConnections = users.Count(u =>
             u.LastMcpSeenUtc.HasValue && u.LastMcpSeenUtc.Value >= activeConnectionCutoff);
 
-        var topUsers = recentAudits
-            .Where(a => a.ToolId.HasValue)
-            .GroupBy(a => a.PrincipalObjectId)
+        var completed = todayCalls.Where(c => Is(c.EventCode, EventCompleted)).ToList();
+        var failedCalls = todayCalls.Count(IsFailed);
+        var deniedCalls = todayCalls.Count(IsDenied);
+        var finishedCalls = completed.Count + failedCalls;
+        var rateLimitHits = rateLimits.CountSince(dayStartUtc);
+
+        var topUsers = todayCalls
+            .GroupBy(c => c.PrincipalObjectId)
             .Select(g => new DashboardTopUser
             {
                 Subject = g.Key,
-                DisplayName = userMap.TryGetValue(g.Key, out var label) ? label : g.Key,
+                DisplayName = UserLabel(g.Key),
                 Count = g.Count()
             })
             .OrderByDescending(x => x.Count)
             .Take(5)
             .ToList();
 
-        var byHour = recentAudits
-            .Where(a => a.OccurredAt >= dayStartUtc)
-            .GroupBy(a => a.OccurredAt.Hour)
+        // Same definition as CallsToday: completed tool calls, bucketed by UTC hour.
+        var byHour = completed
+            .GroupBy(c => c.OccurredAt.Hour)
             .ToDictionary(g => g.Key, g => g.Count());
 
         var chartPoints = Enumerable.Range(0, 24)
@@ -69,76 +134,110 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
             })
             .ToList();
 
-        var filtered = string.IsNullOrWhiteSpace(query)
-            ? recentAudits
-            : recentAudits.Where(a =>
+        var durations = completed
+            .Where(c => c.DurationMs.HasValue)
+            .Select(c => c.DurationMs!.Value)
+            .Order()
+            .ToList();
+
+        long? p95Latency = durations.Count == 0
+            ? null
+            : durations[(int)Math.Ceiling(durations.Count * 0.95) - 1];
+
+        var requestSizes = todayCalls.Where(c => c.RequestBytes.HasValue).Select(c => c.RequestBytes!.Value).ToList();
+        var responseSizes = todayCalls.Where(c => c.ResponseBytes.HasValue).Select(c => c.ResponseBytes!.Value).ToList();
+
+        var callsByServer = todayCalls
+            .Where(c => !IsDenied(c) && toolMap.ContainsKey(c.ToolId))
+            .GroupBy(c => toolMap[c.ToolId].McpServerId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var serverHealth = servers
+            .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(s =>
             {
-                var userLabel = userMap.TryGetValue(a.PrincipalObjectId, out var label) ? label : a.PrincipalObjectId;
+                var calls = callsByServer.TryGetValue(s.Id, out var list) ? list : new List<CallRow>();
+                var measured = calls.Where(c => c.UpstreamResponded.HasValue).ToList();
+                var latest = measured.OrderByDescending(c => c.OccurredAt).FirstOrDefault();
+                var serverDurations = calls
+                    .Where(c => Is(c.EventCode, EventCompleted) && c.DurationMs.HasValue)
+                    .Select(c => c.DurationMs!.Value)
+                    .ToList();
 
-                var toolLabel = "(n/a)";
-                var serverLabel = "Unknown Server";
-                if (a.ToolId.HasValue && toolMap.TryGetValue(a.ToolId.Value, out var toolInfo))
+                double? availability = measured.Count == 0
+                    ? null
+                    : Math.Round(measured.Count(c => c.UpstreamResponded == true) * 100.0 / measured.Count, 1);
+
+                string status;
+                if (!s.Enabled) status = "disabled";
+                else if (latest is null) status = "no data";
+                else if (latest.UpstreamResponded == false) status = "down";
+                else if (availability < DegradedAvailabilityPercent) status = "degraded";
+                else status = "healthy";
+
+                return new DashboardServerHealth
                 {
-                    toolLabel = toolInfo.Name;
-                    serverLabel = servers.TryGetValue(toolInfo.McpServerId, out var serverName)
-                        ? serverName
-                        : "Unknown Server";
-                }
+                    ServerId = s.Id,
+                    Name = s.Name,
+                    Status = status,
+                    Calls = calls.Count,
+                    Failures = calls.Count(IsFailed),
+                    AvailabilityPercent = availability,
+                    AvgLatencyMs = AverageOrNull(serverDurations),
+                    LastCallUtc = calls.Count == 0 ? null : calls.Max(c => c.OccurredAt)
+                };
+            })
+            .ToList();
 
-                return (userLabel?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                       || (toolLabel?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                       || (serverLabel?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+        var filtered = string.IsNullOrWhiteSpace(query)
+            ? recentCalls
+            : recentCalls.Where(a =>
+            {
+                var (toolLabel, serverLabel) = Describe(a.ToolId);
+
+                return UserLabel(a.PrincipalObjectId).Contains(query, StringComparison.OrdinalIgnoreCase)
+                       || toolLabel.Contains(query, StringComparison.OrdinalIgnoreCase)
+                       || serverLabel.Contains(query, StringComparison.OrdinalIgnoreCase)
                        || (a.EventCode?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                       || (a.ErrorCode?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                       || (a.ErrorType?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+                       || (a.ErrorCode?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
             }).ToList();
 
         var recentRows = filtered
-            .Where(a => a.ToolId.HasValue)
-            .Take(12)
+            .Take(RecentActivityRows)
             .Select(a =>
             {
-                var toolLabel = "(n/a)";
-                var serverLabel = "Unknown Server";
-                if (a.ToolId.HasValue && toolMap.TryGetValue(a.ToolId.Value, out var toolInfo))
-                {
-                    toolLabel = toolInfo.Name;
-                    serverLabel = servers.TryGetValue(toolInfo.McpServerId, out var serverName)
-                        ? serverName
-                        : "Unknown Server";
-                }
-
-                var action = string.Equals(a.EventCode, "TOOLS_CALL_COMPLETED", StringComparison.OrdinalIgnoreCase)
-                    ? "Tool Call"
-                    : (a.EventCode ?? "Event");
-
-                var risk = a.Success ? "low" : "high";
-                var status = a.Success ? "allowed" : "blocked";
+                var (toolLabel, serverLabel) = Describe(a.ToolId);
+                var (risk, status) = Classify(a);
 
                 return new DashboardActivityRow
                 {
                     Timestamp = a.OccurredAt,
-                    UserLabel = userMap.TryGetValue(a.PrincipalObjectId, out var label) ? label : a.PrincipalObjectId,
+                    UserLabel = UserLabel(a.PrincipalObjectId),
                     ServerLabel = serverLabel,
                     ToolLabel = toolLabel,
-                    Action = action,
+                    Action = Is(a.EventCode, EventCompleted) ? "Tool Call" : (a.EventCode ?? "Event"),
                     Risk = risk,
                     Status = status
                 };
             })
             .ToList();
 
-        var blockedTools = recentAudits.Count(a =>
-            !a.Success &&
-            string.Equals(a.ErrorCode, "DOWNSTREAM_FAILURE", StringComparison.OrdinalIgnoreCase));
-
         return new HomeDashboardViewModel
         {
             SearchQuery = query ?? string.Empty,
             ActiveMcpConnections = activeConnections,
-            CallsToday = callsToday,
-            BlockedTools = blockedTools,
-            PolicyViolationsTotal = blockedTools,
+            CallsToday = completed.Count,
+            BlockedTools = deniedCalls,
+            PolicyViolationsTotal = (int)Math.Min(int.MaxValue, deniedCalls + rateLimitHits),
+            FailedCallsToday = failedCalls,
+            ErrorRatePercent = finishedCalls == 0 ? 0 : Math.Round(failedCalls * 100.0 / finishedCalls, 1),
+            RateLimitHitsToday = rateLimitHits,
+            AvgLatencyMs = AverageOrNull(durations),
+            P95LatencyMs = p95Latency,
+            AvgRequestBytes = AverageOrNull(requestSizes),
+            AvgResponseBytes = AverageOrNull(responseSizes),
+            TotalPayloadBytes = requestSizes.Sum() + responseSizes.Sum(),
+            ServerHealth = serverHealth,
             TopUsers = topUsers,
             CallVolumePoints = chartPoints,
             RecentActivity = recentRows
@@ -149,13 +248,14 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
     {
         take = take <= 0 ? 50 : Math.Min(take, 500);
 
+        // Blocked = the gateway refused the call (tool missing, disabled or not granted to the caller).
         var rows = await db.Audits
             .AsNoTracking()
             .Where(a =>
                 !a.Success &&
                 a.ToolId.HasValue &&
                 a.ErrorCode != null &&
-                a.ErrorCode.ToUpper() == "DOWNSTREAM_FAILURE")
+                a.ErrorCode.ToUpper() == GatewayService.ErrorAccessDenied)
             .OrderByDescending(a => a.OccurredAt)
             .Take(take)
             .Select(a => new
@@ -205,10 +305,10 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
                 UserLabel = userMap.TryGetValue(a.PrincipalObjectId, out var label) ? label : a.PrincipalObjectId,
                 ServerLabel = serverLabel,
                 ToolLabel = toolLabel,
-                Action = string.Equals(a.EventCode, "TOOLS_CALL_FAILED", StringComparison.OrdinalIgnoreCase)
+                Action = string.Equals(a.EventCode, GatewayService.EventDenied, StringComparison.OrdinalIgnoreCase)
                     ? "Tool Call"
                     : (a.EventCode ?? "Event"),
-                ErrorCode = a.ErrorCode ?? "DOWNSTREAM_FAILURE"
+                ErrorCode = a.ErrorCode ?? GatewayService.ErrorAccessDenied
             };
         }).ToList();
     }
@@ -221,9 +321,47 @@ public sealed class HomeDashboardDataService(GatewayDb db) : IHomeDashboardDataS
             CallsToday = model.CallsToday,
             PolicyViolationsTotal = model.PolicyViolationsTotal,
             BlockedTools = model.BlockedTools,
+            FailedCallsToday = model.FailedCallsToday,
+            ErrorRatePercent = model.ErrorRatePercent,
+            RateLimitHitsToday = model.RateLimitHitsToday,
+            AvgLatencyMs = model.AvgLatencyMs,
+            P95LatencyMs = model.P95LatencyMs,
+            AvgRequestBytes = model.AvgRequestBytes,
+            AvgResponseBytes = model.AvgResponseBytes,
+            TotalPayloadBytes = model.TotalPayloadBytes,
+            ServerHealth = model.ServerHealth,
             TopUsers = model.TopUsers,
             CallVolumePoints = model.CallVolumePoints,
             RecentActivity = model.RecentActivity
         };
+    }
+
+    private static bool Is(string? value, string expected)
+    {
+        return string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsDenied(CallRow call)
+    {
+        return Is(call.ErrorCode, GatewayService.ErrorAccessDenied);
+    }
+
+    // The call reached the upstream stage and did not complete (explicit failure or unknown outcome).
+    private static bool IsFailed(CallRow call)
+    {
+        return Is(call.EventCode, EventFailed) || Is(call.EventCode, EventInDoubt);
+    }
+
+    private static (string Risk, string Status) Classify(CallRow call)
+    {
+        if (call.Success) return ("low", "allowed");
+        if (IsDenied(call)) return ("high", "blocked");
+        if (Is(call.EventCode, EventStarted)) return ("low", "in progress");
+        return ("high", "failed");
+    }
+
+    private static long? AverageOrNull(IReadOnlyCollection<long> values)
+    {
+        return values.Count == 0 ? null : (long)Math.Round(values.Average());
     }
 }

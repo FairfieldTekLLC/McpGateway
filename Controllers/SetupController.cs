@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Nodes;
 using HQ.MCPGateway.Configuration;
+using HQ.MCPGateway.Data;
 using HQ.MCPGateway.Models;
 using HQ.MCPGateway.Setup;
 using Microsoft.AspNetCore.Authorization;
@@ -48,7 +49,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             {
                 model.Values[field.Key] = field.Kind == SetupFieldKind.Multiline
                     ? string.Join(Environment.NewLine, settings.GetSection(field.Key).Get<string[]>() ?? [])
-                    : settings[field.Key] ?? string.Empty;
+                    : settings[field.Key] is { Length: > 0 } saved ? saved : field.DefaultValue ?? string.Empty;
             }
 
             if (problems.TryGetValue(field.Key, out var problem))
@@ -65,12 +66,12 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
     {
         if (await GuardSetupAvailableAsync(ct) is { } blocked) return blocked;
 
-        // Only plain file names in the app root are allowed.
+        // Only plain file names in the certificate data folder are allowed.
         if (string.IsNullOrWhiteSpace(fileName) || fileName != Path.GetFileName(fileName)
             || !fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase))
             return NotFound();
 
-        var path = Path.Combine(environment.ContentRootPath, fileName);
+        var path = Path.Combine(AppDataPaths.Root, fileName);
         if (!System.IO.File.Exists(path)) return NotFound();
 
         if (!publicKeyOnly)
@@ -102,7 +103,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
 
         // Keep everything the user typed on this step, then re-render it in place.
         var model = NewModel(step, definition);
-        foreach (var field in definition.Fields.Where(f => f.Kind != SetupFieldKind.Secret))
+        foreach (var field in definition.Fields)
             model.Values[field.Key] = form[field.Key].ToString().Trim();
 
         var createFor = form["createFor"].ToString();
@@ -124,9 +125,14 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
                     ? parsed
                     : DateOnly.FromDateTime(DateTime.UtcNow.AddYears(5));
 
-                var fileName = SetupCertificates.CreateSelfSignedPfx(environment.ContentRootPath, subject, password, expiration);
+                var fileName = SetupCertificates.CreateSelfSignedPfx(AppDataPaths.Root, subject, password, expiration);
                 model.Values[target.Key] = fileName;
-                model.Notice = $"Created certificate file: {fileName}";
+
+                // Fill the matching password field so the saved configuration has both the certificate and its password.
+                var passwordKey = target.Key.Replace("CertificateFile", "CertificatePassword", StringComparison.Ordinal);
+                if (definition.Fields.Any(f => f.Key == passwordKey))
+                    model.Values[passwordKey] = password;
+                model.Notice = $"Created certificate file: {fileName}. Its password was filled in for {passwordKey}.";
             }
             catch (Exception ex) when (ex is InvalidOperationException or CryptographicException or IOException or UnauthorizedAccessException)
             {
@@ -143,7 +149,16 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
         foreach (var field in definition.Fields)
         {
             if (field.Kind == SetupFieldKind.CertificateFile)
-                model.Options[field.Key] = SetupCertificates.ListPfxFiles(environment.ContentRootPath);
+                model.Options[field.Key] = SetupCertificates.ListPfxFiles(AppDataPaths.Root);
+
+            if (field.Kind == SetupFieldKind.Select && field.Key == "Database:Provider")
+            {
+                model.Options[field.Key] =
+                [
+                    new SetupOption("SqlServer", "SQL Server"),
+                    new SetupOption("Sqlite", "SQLite")
+                ];
+            }
         }
     }
 
@@ -181,12 +196,42 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
 
                 case SetupFieldKind.Secret:
                     updates[field.Key] = JsonValue.Create(raw);
+                    model.Values[field.Key] = raw;
                     break;
 
                 default:
                     model.Values[field.Key] = raw;
                     updates[field.Key] = JsonValue.Create(raw);
                     break;
+            }
+        }
+
+        // SQLite needs no server or credentials, so fill in a default file-based connection string when left blank.
+        var selectedProvider = updates.TryGetValue("Database:Provider", out var providerNode)
+            ? (providerNode as JsonValue)?.ToString()
+            : null;
+        if (string.Equals(selectedProvider, "Sqlite", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrWhiteSpace(form["ConnectionStrings:Gateway"].ToString()))
+        {
+            var sqliteConnectionString = $"Data Source={Path.Combine(AppDataPaths.Root, "HQ.MCPGateway.db")}";
+            updates["ConnectionStrings:Gateway"] = JsonValue.Create(sqliteConnectionString);
+            model.Values["ConnectionStrings:Gateway"] = sqliteConnectionString;
+        }
+
+        // Password typed for a newly created .pfx fills the matching blank password field.
+        var newCertPassword = form["newCertPassword"].ToString();
+        if (!string.IsNullOrEmpty(newCertPassword))
+        {
+            foreach (var field in definition.Fields.Where(f => f.Kind == SetupFieldKind.CertificateFile))
+            {
+                var passwordKey = field.Key.Replace("CertificateFile", "CertificatePassword", StringComparison.Ordinal);
+                if (!string.IsNullOrWhiteSpace(form[field.Key].ToString())
+                    && definition.Fields.Any(f => f.Key == passwordKey)
+                    && string.IsNullOrWhiteSpace(form[passwordKey].ToString()))
+                {
+                    updates[passwordKey] = JsonValue.Create(newCertPassword);
+                    model.Values[passwordKey] = newCertPassword;
+                }
             }
         }
 
@@ -197,7 +242,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             var fileName = form[field.Key].ToString().Trim();
             if (string.IsNullOrWhiteSpace(fileName)) continue;
 
-            var path = Path.Combine(environment.ContentRootPath, Path.GetFileName(fileName));
+            var path = Path.Combine(AppDataPaths.Root, Path.GetFileName(fileName));
             if (!System.IO.File.Exists(path))
             {
                 model.Errors.Add($"{field.Label}: File not found: {path}");
@@ -228,10 +273,11 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             return View("Step", model);
         }
 
-        // Connection strings stay in appsettings.json because they are needed before the database can be opened.
+        // Connection strings and the database provider stay in appsettings.json because they are needed before the database can be opened.
         // Everything else is saved to dbo.AppSettings.
         var fileUpdates = updates
-            .Where(u => u.Key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase))
+            .Where(u => u.Key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(u.Key, "Database:Provider", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(u => u.Key, u => u.Value, StringComparer.Ordinal);
         var dbUpdates = updates
             .Where(u => !fileUpdates.ContainsKey(u.Key))
@@ -250,7 +296,20 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
                 return View("Step", model);
             }
 
-            await DatabaseSettings.SaveAsync(connectionString, dbUpdates, ct);
+            try
+            {
+                await DatabaseSettings.SaveAsync(configuration.GetDatabaseProvider(), connectionString, dbUpdates, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Temporary diagnostics: record the save failure next to the app.
+                System.IO.File.AppendAllText(
+                    Path.Combine(environment.ContentRootPath, "setup-save-error.txt"),
+                    $"{DateTime.Now:O}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
+                model.Errors.Add($"Could not save settings: {ex.Message}");
+                PopulateOptions(model, definition);
+                return View("Step", model);
+            }
         }
 
         var remaining = await GetProblemsAsync(await ReadSettingsAsync(ct), ct);
@@ -282,7 +341,8 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
             .AddJsonFile("appsettings.json", optional: true, reloadOnChange: false)
             .Build();
 
-        var stored = await DatabaseSettings.LoadAsync(fileSettings.GetConnectionString("Gateway"), ct);
+        var stored = await DatabaseSettings.LoadAsync(
+                    fileSettings.GetDatabaseProvider(), fileSettings.GetConnectionString("Gateway"), ct);
 
         return new ConfigurationBuilder()
             .AddConfiguration(fileSettings)
@@ -294,7 +354,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
         GetProblemsAsync(key => settings[key], ct);
 
     private async Task<IReadOnlyDictionary<string, string>> GetProblemsAsync(Func<string, string?> settings, CancellationToken ct) =>
-        await SetupValidator.GetProblemsAsync(settings, environment.ContentRootPath, checkDatabase: true, ct);
+        await SetupValidator.GetProblemsAsync(settings, AppDataPaths.Root, checkDatabase: true, ct);
 
     // The wizard is hidden (404) once the settings are valid.
     private async Task<IActionResult?> GuardSetupAvailableAsync(CancellationToken ct) =>

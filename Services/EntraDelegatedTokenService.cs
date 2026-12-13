@@ -99,6 +99,14 @@ public sealed class EntraDelegatedTokenService(
             identity.AddClaim(new Claim(IdentityClaimTypes.UserId, uid));
             identity.AddClaim(new Claim(IdentityClaimTypes.UserTenantId, utid));
 
+            // Login hint lets MSAL resolve the cached account when uid/utid lookup misses.
+            var loginHint = user.FindFirst("preferred_username")?.Value
+                            ?? user.FindFirst(ClaimTypes.Upn)?.Value
+                            ?? user.FindFirst(ClaimTypes.Email)?.Value;
+
+            if (!string.IsNullOrWhiteSpace(loginHint))
+                identity.AddClaim(new Claim("preferred_username", loginHint));
+
             return await tokenAcquisition.GetAccessTokenForUserAsync(
                 new[] { scope },
                 tenantId: tenantId,

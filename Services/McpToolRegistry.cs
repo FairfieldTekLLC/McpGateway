@@ -38,7 +38,18 @@ public sealed class McpToolRegistry : IMcpToolRegistry
                     ["toolId"] = new("integer"),
                     ["arguments"] = new("object")
                 },
-                new[] { "toolId", "arguments" }))
+                new[] { "toolId", "arguments" })),
+        new(
+            "get_log_entry",
+            "Retrieve a gateway log entry (audit record) by its numeric id, or by the correlationId returned in an error. Provide one of the two. Non-admin users can only retrieve their own entries.",
+            new McpToolInputSchema(
+                "object",
+                new Dictionary<string, McpSchemaProperty>
+                {
+                    ["id"] = new("integer", "Log entry identifier"),
+                    ["correlationId"] = new("string", "Correlation ID from a gateway error response")
+                },
+                Array.Empty<string>()))
     };
 
     public IReadOnlyList<McpToolDefinition> GetTools() => Tools;

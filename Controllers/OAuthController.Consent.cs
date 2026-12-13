@@ -91,11 +91,13 @@ public sealed partial class OAuthController
 
         var grantedAfter = DateTimeOffset.UtcNow.Subtract(ConsentGrantLifetime);
 
-        var grants = await db.OAuthConsentGrants
+        // DateTimeOffset cannot be translated to ORDER BY on SQLite, so sort on the client.
+        var grants = (await db.OAuthConsentGrants
             .AsNoTracking()
             .Where(g => g.Subject == subject)
+            .ToListAsync(ct))
             .OrderByDescending(g => g.GrantedUtc)
-            .ToListAsync(ct);
+            .ToList();
 
         var clientIds = grants
             .Select(g => g.ClientId)

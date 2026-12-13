@@ -132,6 +132,52 @@ public sealed class GatewayServiceAuditTests
         Assert.Equal(2, toolCalls);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_DoesNotRunToolAgain_WhenOutcomeOfSameKeyIsUnknown()
+    {
+        var (options, toolId) = await SeedAsync();
+        var toolCalls = 0;
+
+        // The downstream server runs the tool, then the response is lost.
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            ExecuteWithKeyAsync(options, toolId, "key-1", () =>
+            {
+                toolCalls++;
+                throw new TaskCanceledException("response lost");
+            }));
+
+        var retry = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ExecuteWithKeyAsync(options, toolId, "key-1", () => toolCalls++));
+
+        Assert.Equal(1, toolCalls);
+        Assert.Contains("unknown", retry.Message);
+
+        await using var verifyDb = new GatewayDb(options);
+        var row = await verifyDb.Audits.SingleAsync(a => a.ToolId == toolId);
+        Assert.Equal("TOOLS_CALL_IN_DOUBT", row.EventCode);
+        Assert.Equal("key-1", row.IdempotencyKey);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AllowsRetryWithSameKey_WhenDownstreamRejectsTheCall()
+    {
+        var (options, toolId) = await SeedAsync();
+        var toolCalls = 0;
+
+        // An explicit 4xx is a definitive failure: the tool did not run.
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            ExecuteWithKeyAsync(options, toolId, "key-1", () =>
+            {
+                toolCalls++;
+                throw new HttpRequestException("rejected", null, HttpStatusCode.BadRequest);
+            }));
+
+        var result = await ExecuteWithKeyAsync(options, toolId, "key-1", () => toolCalls++);
+
+        Assert.Equal(2, toolCalls);
+        Assert.True(result.GetProperty("ok").GetBoolean());
+    }
+
     private static async Task<(DbContextOptions<GatewayDb> Options, int ToolId)> SeedAsync()
     {
         var options = new DbContextOptionsBuilder<GatewayDb>()

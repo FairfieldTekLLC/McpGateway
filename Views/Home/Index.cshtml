@@ -26,6 +26,39 @@
         return string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
     }
 
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+
+    string FormatMs(long? value)
+    {
+        return value is null ? "n/a" : value.Value.ToString(inv) + " ms";
+    }
+
+    string FormatBytes(long? value)
+    {
+        if (value is null) return "n/a";
+        double n = value.Value;
+        if (n < 1024) return value.Value.ToString(inv) + " B";
+        if (n < 1048576) return (n / 1024).ToString("F1", inv) + " KB";
+        if (n < 1073741824) return (n / 1048576).ToString("F1", inv) + " MB";
+        return (n / 1073741824).ToString("F1", inv) + " GB";
+    }
+
+    string FormatPercent(double? value)
+    {
+        return value is null ? "n/a" : value.Value.ToString("F1", inv) + "%";
+    }
+
+    string HealthClass(string status)
+    {
+        return status switch
+        {
+            "healthy" => "status-ok",
+            "down" => "status-bad",
+            "degraded" => "status-warn",
+            _ => "status-idle"
+        };
+    }
+
     string RelativeTime(DateTimeOffset t)
     {
         var d = DateTimeOffset.UtcNow - t;
@@ -109,9 +142,74 @@
                 </div>
                 <ul class="violations">
                     <li><span>Blocked Tools</span><button type="button" class="link-count" id="dashBlockedToolsBtn"><b id="dashBlockedTools">@Model.BlockedTools</b></button></li>
+                    <li><span>Rate-limit Hits</span><b id="dashRateLimitHits">@Model.RateLimitHitsToday</b></li>
                 </ul>
             </article>
         </div>
+
+        <div class="secdash-cards">
+            <article class="secdash-card">
+                <h3>Latency</h3>
+                <p class="muted">Completed tool calls today (UTC)</p>
+                <ul class="violations">
+                    <li><span>Average</span><b id="dashAvgLatency">@FormatMs(Model.AvgLatencyMs)</b></li>
+                    <li><span>95th percentile</span><b id="dashP95Latency">@FormatMs(Model.P95LatencyMs)</b></li>
+                </ul>
+            </article>
+
+            <article class="secdash-card">
+                <h3>Payload Size</h3>
+                <p class="muted">Tool arguments and results today (UTC)</p>
+                <ul class="violations">
+                    <li><span>Average request</span><b id="dashAvgRequestBytes">@FormatBytes(Model.AvgRequestBytes)</b></li>
+                    <li><span>Average response</span><b id="dashAvgResponseBytes">@FormatBytes(Model.AvgResponseBytes)</b></li>
+                    <li><span>Total transferred</span><b id="dashTotalPayload">@FormatBytes(Model.TotalPayloadBytes)</b></li>
+                </ul>
+            </article>
+
+            <article class="secdash-card">
+                <h3>Reliability</h3>
+                <p class="muted">Tool call outcomes today (UTC)</p>
+                <ul class="violations">
+                    <li><span>Failed calls</span><b id="dashFailedCalls">@Model.FailedCallsToday</b></li>
+                    <li><span>Error rate</span><b id="dashErrorRate">@FormatPercent(Model.ErrorRatePercent)</b></li>
+                </ul>
+            </article>
+        </div>
+
+        <article class="secdash-card table-card health-card">
+            <h3>Upstream Server Health</h3>
+            <p class="muted">Measured from tool calls routed to each server today (UTC)</p>
+
+            <table>
+                <thead>
+                <tr>
+                    <th>MCP Server</th><th>Status</th><th>Availability</th><th>Calls</th><th>Failures</th><th>Avg Latency</th><th>Last Call</th>
+                </tr>
+                </thead>
+                <tbody id="dashServerHealthBody">
+                @if (Model.ServerHealth.Count == 0)
+                {
+                    <tr><td colspan="7" class="muted">No MCP servers registered.</td></tr>
+                }
+                else
+                {
+                    foreach (var s in Model.ServerHealth)
+                    {
+                        <tr>
+                            <td>@s.Name</td>
+                            <td><span class="@HealthClass(s.Status)">@s.Status</span></td>
+                            <td>@FormatPercent(s.AvailabilityPercent)</td>
+                            <td>@s.Calls</td>
+                            <td>@s.Failures</td>
+                            <td>@FormatMs(s.AvgLatencyMs)</td>
+                            <td>@(s.LastCallUtc is null ? "n/a" : RelativeTime(s.LastCallUtc.Value))</td>
+                        </tr>
+                    }
+                }
+                </tbody>
+            </table>
+        </article>
 
         <div class="secdash-tabs" role="tablist" aria-label="Activity panels">
             <button type="button" class="secdash-tab is-active" id="tabRecentActivityBtn" data-tab="recent" role="tab" aria-selected="true">Recent MCP Activity Log</button>
@@ -139,6 +237,9 @@
                     {
                         var lowRisk = string.Equals(row.Risk, "low", StringComparison.OrdinalIgnoreCase);
                         var allowed = string.Equals(row.Status, "allowed", StringComparison.OrdinalIgnoreCase);
+                        var statusClass = allowed
+                            ? "status-ok"
+                            : (string.Equals(row.Status, "in progress", StringComparison.OrdinalIgnoreCase) ? "status-idle" : "status-bad");
                         <tr>
                             <td>@RelativeTime(row.Timestamp)</td>
                             <td>@row.UserLabel</td>
@@ -146,7 +247,7 @@
                             <td>@row.ToolLabel</td>
                             <td>@row.Action</td>
                             <td class="@(lowRisk ? "risk-low" : "risk-high")">@row.Risk</td>
-                            <td><span class="@(allowed ? "status-ok" : "status-bad")">@row.Status</span></td>
+                            <td><span class="@statusClass">@row.Status</span></td>
                         </tr>
                     }
                 }
@@ -272,6 +373,9 @@
         var html = rows.map(function (r) {
             var lowRisk = String(r.risk || '').toLowerCase() === 'low';
             var allowed = String(r.status || '').toLowerCase() === 'allowed';
+            var statusClass = allowed
+                ? 'status-ok'
+                : (String(r.status || '').toLowerCase() === 'in progress' ? 'status-idle' : 'status-bad');
             return '<tr>' +
                 '<td>' + escapeHtml(relativeTime(r.timestamp)) + '</td>' +
                 '<td>' + escapeHtml(r.userLabel || 'Unknown') + '</td>' +
@@ -279,7 +383,7 @@
                 '<td>' + escapeHtml(r.toolLabel || '(n/a)') + '</td>' +
                 '<td>' + escapeHtml(r.action || 'Event') + '</td>' +
                 '<td class="' + (lowRisk ? 'risk-low' : 'risk-high') + '">' + escapeHtml(r.risk || 'low') + '</td>' +
-                '<td><span class="' + (allowed ? 'status-ok' : 'status-bad') + '">' + escapeHtml(r.status || 'allowed') + '</span></td>' +
+                '<td><span class="' + statusClass + '">' + escapeHtml(r.status || 'allowed') + '</span></td>' +
                 '</tr>';
         }).join('');
 
@@ -321,6 +425,54 @@
         }
     }
 
+    function formatMs(value) {
+        return value === null || value === undefined ? 'n/a' : String(value) + ' ms';
+    }
+
+    function formatBytes(value) {
+        if (value === null || value === undefined) return 'n/a';
+        var n = Number(value);
+        if (n < 1024) return n + ' B';
+        if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+        if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+        return (n / 1073741824).toFixed(1) + ' GB';
+    }
+
+    function formatPercent(value) {
+        return value === null || value === undefined ? 'n/a' : Number(value).toFixed(1) + '%';
+    }
+
+    function healthClass(status) {
+        switch (String(status || '').toLowerCase()) {
+            case 'healthy': return 'status-ok';
+            case 'down': return 'status-bad';
+            case 'degraded': return 'status-warn';
+            default: return 'status-idle';
+        }
+    }
+
+    function renderServerHealth(rows) {
+        var body = document.getElementById('dashServerHealthBody');
+        if (!body) return;
+
+        if (!Array.isArray(rows) || rows.length === 0) {
+            body.innerHTML = '<tr><td colspan="7" class="muted">No MCP servers registered.</td></tr>';
+            return;
+        }
+
+        body.innerHTML = rows.map(function (s) {
+            return '<tr>' +
+                '<td>' + escapeHtml(s.name || '') + '</td>' +
+                '<td><span class="' + healthClass(s.status) + '">' + escapeHtml(s.status || 'no data') + '</span></td>' +
+                '<td>' + escapeHtml(formatPercent(s.availabilityPercent)) + '</td>' +
+                '<td>' + escapeHtml(s.calls || 0) + '</td>' +
+                '<td>' + escapeHtml(s.failures || 0) + '</td>' +
+                '<td>' + escapeHtml(formatMs(s.avgLatencyMs)) + '</td>' +
+                '<td>' + escapeHtml(s.lastCallUtc ? relativeTime(s.lastCallUtc) : 'n/a') + '</td>' +
+                '</tr>';
+        }).join('');
+    }
+
     function applyDashboardUpdate(data) {
         if (!data) return;
 
@@ -328,6 +480,15 @@
         setText('dashCallsToday', String(data.callsToday ?? 0));
         setText('dashViolationsTotal', String(data.policyViolationsTotal ?? 0));
         setText('dashBlockedTools', String(data.blockedTools ?? 0));
+        setText('dashRateLimitHits', String(data.rateLimitHitsToday ?? 0));
+        setText('dashAvgLatency', formatMs(data.avgLatencyMs));
+        setText('dashP95Latency', formatMs(data.p95LatencyMs));
+        setText('dashAvgRequestBytes', formatBytes(data.avgRequestBytes));
+        setText('dashAvgResponseBytes', formatBytes(data.avgResponseBytes));
+        setText('dashTotalPayload', formatBytes(data.totalPayloadBytes ?? 0));
+        setText('dashFailedCalls', String(data.failedCallsToday ?? 0));
+        setText('dashErrorRate', formatPercent(data.errorRatePercent ?? 0));
+        renderServerHealth(data.serverHealth || []);
 
         renderChart(data.callVolumePoints || []);
         renderActivity(data.recentActivity || []);

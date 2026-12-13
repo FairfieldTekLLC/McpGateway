@@ -15,18 +15,28 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
+// Temporary diagnostics: record any unhandled startup exception to a file next to the app.
+AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+{
+    File.AppendAllText(
+        Path.Combine(AppContext.BaseDirectory, "startup-error.txt"),
+        $"{DateTime.Now:O}{Environment.NewLine}{e.ExceptionObject}{Environment.NewLine}{Environment.NewLine}");
+};
+
 var builder = WebApplication.CreateBuilder(args);
 
-// Only ConnectionStrings:Gateway lives in appsettings.json. All other settings are loaded from
+// Only ConnectionStrings:Gateway
 // dbo.AppSettings and layered on top of the file-based configuration.
 builder.Configuration.AddInMemoryCollection(
-    await DatabaseSettings.LoadAsync(builder.Configuration.GetConnectionString("Gateway")));
+    await DatabaseSettings.LoadAsync(
+        builder.Configuration.GetDatabaseProvider(),
+        builder.Configuration.GetConnectionString("Gateway")));
 
 // First-run setup
 // completes, rebuild the host so the gateway starts in this same process (no restart).
 var startupProblems = await SetupValidator.GetProblemsAsync(
     key => builder.Configuration[key],
-    builder.Environment.ContentRootPath,
+    AppDataPaths.Root,
     checkDatabase: true);
 
 if (startupProblems.Count > 0)
@@ -34,7 +44,9 @@ if (startupProblems.Count > 0)
     await SetupMode.RunAsync(args, startupProblems);
     builder = WebApplication.CreateBuilder(args);
     builder.Configuration.AddInMemoryCollection(
-        await DatabaseSettings.LoadAsync(builder.Configuration.GetConnectionString("Gateway")));
+        await DatabaseSettings.LoadAsync(
+            builder.Configuration.GetDatabaseProvider(),
+            builder.Configuration.GetConnectionString("Gateway")));
 }
 
 var azureAdAuthMode = "ClientSecret";
@@ -118,10 +130,12 @@ builder.Services.AddProblemDetails(options =>
     };
 });
 builder.Services.AddGatewayOAuthRateLimiting();
+var databaseProvider = builder.Configuration.GetDatabaseProvider();
 builder.Services.AddDbContext<GatewayDb>(options =>
 {
-    options.UseSqlServer(
-        builder.Configuration.GetConnectionString("Gateway"));
+    options.UseDatabaseProvider(
+        databaseProvider,
+        builder.Configuration.GetConnectionString("Gateway")!);
 
     options.UseOpenIddict();
 });
@@ -142,16 +156,24 @@ builder.Services.AddScoped<IMcpDispatcher, McpDispatcher>();
 
 builder.Services.AddOutboundClients();
 
-builder.Services.AddDistributedSqlServerCache(options =>
+if (databaseProvider == DatabaseProvider.SqlServer)
 {
-    options.ConnectionString =
-        builder.Configuration.GetConnectionString("Gateway")
-        ?? throw new InvalidOperationException(
-            "Gateway connection string missing.");
+    builder.Services.AddDistributedSqlServerCache(options =>
+    {
+        options.ConnectionString =
+            builder.Configuration.GetConnectionString("Gateway")
+            ?? throw new InvalidOperationException(
+                "Gateway connection string missing.");
 
-    options.SchemaName = "dbo";
-    options.TableName = "EntraTokenCache";
-});
+        options.SchemaName = "dbo";
+        options.TableName = "EntraTokenCache";
+    });
+}
+else
+{
+    // The SQL Server distributed cache is SQL Server-specific; other providers use in-memory caching.
+    builder.Services.AddDistributedMemoryCache();
+}
 
 builder.Services.AddScoped<
     IEntraDelegatedTokenService,
@@ -164,6 +186,7 @@ builder.Services.AddHostedService<DynamicOAuthRegistrationCleanupService>();
 builder.Services.AddScoped<EntraDirectoryService>();
 builder.Services.AddScoped<McpClient>();
 builder.Services.AddScoped<GatewayService>();
+builder.Services.AddScoped<GatewayErrorAuditor>();
 builder.Services.AddScoped<IHomeDashboardDataService, HomeDashboardDataService>();
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<DashboardBroadcastService>();
@@ -171,6 +194,9 @@ builder.Services.AddHostedService<McpSessionPoolSweepService>();
 builder.Services.AddHealthChecks()
     .AddCheck<HQ.MCPGateway.Health.GatewayDatabaseHealthCheck>(
         "database",
+        tags: ["ready"])
+    .AddCheck<HQ.MCPGateway.Health.DownstreamServersHealthCheck>(
+        "downstream-servers",
         tags: ["ready"]);
 var app = builder.Build();
 
@@ -220,8 +246,10 @@ if (applyMigrationsOnStartup)
 
     try
     {
-        await using (var lockCommand = connection.CreateCommand())
+        // sp_getapplock is SQL Server only; SQLite is a single-writer file database and needs no app lock.
+        if (databaseProvider == DatabaseProvider.SqlServer)
         {
+            await using var lockCommand = connection.CreateCommand();
             lockCommand.Transaction = tx.GetDbTransaction();
             lockCommand.CommandText = @"
 EXEC sp_getapplock
@@ -246,7 +274,17 @@ EXEC sp_getapplock
                 throw new TimeoutException($"Failed to acquire migration lock. Result={lockResult}.");
         }
 
-        db.Database.Migrate();
+        // SQLite has no migrations yet, so its schema is created from the model (matches DatabaseSettings).
+        // SQL Server applies its migrations.
+        if (databaseProvider == DatabaseProvider.Sqlite)
+            {
+                await db.Database.EnsureCreatedAsync();
+                // EnsureCreated does not alter an existing database, so add the audit metric columns when missing.
+                await SqliteSchemaUpgrader.EnsureAuditMetricColumnsAsync(db);
+            }
+        else
+            db.Database.Migrate();
+
         await tx.CommitAsync();
 
         app.Logger.LogInformation("Database migrations applied successfully.");

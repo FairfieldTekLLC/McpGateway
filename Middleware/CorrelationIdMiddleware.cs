@@ -15,6 +15,7 @@ public sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Correl
         var correlationId = ResolveCorrelationId(context.Request.Headers[HeaderName].ToString());
 
         context.Items[ItemKey] = correlationId;
+        CorrelationContext.Current = correlationId;
 
         // Set the header via OnStarting so it survives UseExceptionHandler, which clears
         // response headers when it builds the error response.

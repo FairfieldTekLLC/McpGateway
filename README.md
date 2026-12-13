@@ -111,6 +111,7 @@ Only `ConnectionStrings:Gateway` is stored in `appsettings.json`. All other keys
 - `OAuth:ApprovedClientIds`
 - `OAuth:DynamicRegistrationRetentionDays`
 - `OAuth:DynamicRegistrationCleanupIntervalMinutes`
+- `OAuth:MaxDynamicRegistrations` (default 1000; new registrations are refused with 503 once reached)
 - `OAuth:SigningCertificateData` / `OAuth:SigningCertificatePassword` (base64 PFX stored in database)
 - `OAuth:EncryptionCertificateData` / `OAuth:EncryptionCertificatePassword` (base64 PFX stored in database)
 

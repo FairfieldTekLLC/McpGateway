@@ -101,8 +101,17 @@
                     case SetupFieldKind.Multiline:
                         <textarea id="@field.Key" name="@field.Key" rows="4">@value</textarea>
                         break;
+                    case SetupFieldKind.Select:
+                        <select id="@field.Key" name="@field.Key">
+                            <option value="">-- Select --</option>
+                            @foreach (var option in Model.Options.GetValueOrDefault(field.Key) ?? [])
+                            {
+                                <option value="@option.Value" selected="@(string.Equals(option.Value, value, StringComparison.OrdinalIgnoreCase))">@option.Label</option>
+                            }
+                        </select>
+                        break;
                     case SetupFieldKind.Secret:
-                        <input type="password" id="@field.Key" name="@field.Key" value="" placeholder="@field.Placeholder" autocomplete="new-password" />
+                        <input type="text" id="@field.Key" name="@field.Key" value="@value" placeholder="@field.Placeholder" autocomplete="off" />
                         break;
                     default:
                         <input type="text" id="@field.Key" name="@field.Key" value="@value" placeholder="@field.Placeholder" />
@@ -128,5 +137,33 @@
     }
 </main>
 
+    <script>
+        (function () {
+            var baseInput = document.getElementById("Gateway:BaseUrl");
+            var mcpInput = document.getElementById("Gateway:McpResource");
+            var registrationInput = document.getElementById("Gateway:OAuthRegistrationEndpoint");
+            if (!baseInput || !mcpInput || !registrationInput) return;
+
+            var lastBase = baseInput.value.trim().replace(/\/+$/, "");
+
+            function shouldFill(input, lastDerived) {
+                var current = input.value.trim();
+                return current === "" || current === lastDerived;
+            }
+
+            baseInput.addEventListener("input", function () {
+                var base = baseInput.value.trim().replace(/\/+$/, "");
+                if (base === "") return;
+
+                var lastMcp = lastBase ? lastBase + "/mcp" : "";
+                var lastRegistration = lastBase ? lastBase + "/oauth/register" : "";
+
+                if (shouldFill(mcpInput, lastMcp)) mcpInput.value = base + "/mcp";
+                if (shouldFill(registrationInput, lastRegistration)) registrationInput.value = base + "/oauth/register";
+
+                lastBase = base;
+            });
+        })();
+    </script>
 </body>
 </html>

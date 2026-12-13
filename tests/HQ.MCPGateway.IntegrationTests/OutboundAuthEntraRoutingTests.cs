@@ -30,7 +30,7 @@ public sealed class OutboundAuthEntraRoutingTests
         var delegated = new StubDelegatedTokens();
         var environment = new StubEnvironment();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var auth = new OutboundAuth(null!, null!, delegated, acquisition, null!, environment, cache,
+        var auth = new OutboundAuth(null!, null!, delegated, acquisition, environment, cache,
             NullLogger<OutboundAuth>.Instance);
         var server = new McpServer
         {
@@ -61,7 +61,7 @@ public sealed class OutboundAuthEntraRoutingTests
         proxy.ReturnToken = "cookie-test-token";
         var delegated = new StubDelegatedTokens();
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        var auth = new OutboundAuth(null!, null!, delegated, acquisition, null!, new StubEnvironment(), cache,
+        var auth = new OutboundAuth(null!, null!, delegated, acquisition, new StubEnvironment(), cache,
             NullLogger<OutboundAuth>.Instance);
         var server = new McpServer
         {

@@ -2,11 +2,15 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Constants;
+using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace HQ.MCPGateway.Controllers;
@@ -15,6 +19,7 @@ namespace HQ.MCPGateway.Controllers;
 [Route(EndpointPaths.OAuthRegister)]
 public sealed class OAuthRegistrationController(
     IOpenIddictApplicationManager applications,
+    GatewayDb db,
     IOptions<OAuthOptions> oauthOptions,
     IOptions<GatewayOptions> gatewayOptions) : ControllerBase
 {
@@ -112,6 +117,20 @@ public sealed class OAuthRegistrationController(
             return BadRequest(new
             {
                 error = "invalid_redirect_uri"
+            });
+
+        // Bound the number of stored dynamic registrations. The per-address rate limit alone does not
+        // cap total growth. Concurrent requests can overshoot slightly; this is a soft limit.
+        var maxRegistrations = Math.Max(1, oauthOptions.Value.MaxDynamicRegistrations);
+        var existingRegistrations = await db.Set<OpenIddictEntityFrameworkCoreApplication>()
+            .CountAsync(a => a.Properties != null &&
+                             a.Properties.Contains(DynamicOAuthRegistrationCleanupService.DynamicRegistrationMarker), ct);
+
+        if (existingRegistrations >= maxRegistrations)
+            return StatusCode(503, new
+            {
+                error = "temporarily_unavailable",
+                error_description = "The dynamic client registration limit has been reached."
             });
 
         var clientId = Convert.ToHexString(

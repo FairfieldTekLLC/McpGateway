@@ -31,7 +31,9 @@ public static class SetupCertificates
         if (string.IsNullOrWhiteSpace(safeName)) safeName = "gateway-cert";
 
         using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest($"CN={subjectName}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var distinguishedName = new X500DistinguishedNameBuilder();
+        distinguishedName.AddCommonName(subjectName.Trim());
+        var request = new CertificateRequest(distinguishedName.Build(), rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
             X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));

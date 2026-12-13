@@ -7,5 +7,5 @@ public sealed class BlockedToolRecordDto
     public string ServerLabel { get; set; } = "Unknown Server";
     public string ToolLabel { get; set; } = "(n/a)";
     public string Action { get; set; } = "Tool Call";
-    public string ErrorCode { get; set; } = "DOWNSTREAM_FAILURE";
+    public string ErrorCode { get; set; } = "ACCESS_DENIED";
 }

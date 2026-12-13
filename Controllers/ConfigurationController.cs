@@ -101,7 +101,7 @@ public sealed class ConfigurationController(
 
         try
         {
-            var fileName = SetupCertificates.CreateSelfSignedPfx(environment.ContentRootPath, subject, password, expiration);
+            var fileName = SetupCertificates.CreateSelfSignedPfx(AppDataPaths.Root, subject, password, expiration);
             return Json(new { fileName, passwordKey = PasswordKeyFor(fileKey) });
         }
         catch (Exception ex) when (ex is InvalidOperationException or CryptographicException or IOException or UnauthorizedAccessException)
@@ -123,7 +123,7 @@ public sealed class ConfigurationController(
             return BadRequest("Invalid certificate file.");
         }
 
-        var path = Path.Combine(environment.ContentRootPath, fileName);
+        var path = Path.Combine(AppDataPaths.Root, fileName);
         if (!System.IO.File.Exists(path)) return NotFound("Certificate file not found.");
 
         try
@@ -145,8 +145,8 @@ public sealed class ConfigurationController(
         fileKey[..^"CertificateFile".Length] + "CertificatePassword";
 
     private List<string> GetCertificateFiles() =>
-        Directory.Exists(environment.ContentRootPath)
-            ? Directory.GetFiles(environment.ContentRootPath, "*.pfx")
+        Directory.Exists(AppDataPaths.Root)
+            ? Directory.GetFiles(AppDataPaths.Root, "*.pfx")
                 .Select(Path.GetFileName)
                 .Where(n => n is not null)
                 .Select(n => n!)

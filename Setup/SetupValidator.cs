@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using HQ.MCPGateway.Data;
 
 namespace HQ.MCPGateway.Setup;
 
@@ -50,8 +52,13 @@ public static class SetupValidator
         if (!string.IsNullOrWhiteSpace(callbackPath) && !callbackPath.StartsWith('/'))
             problems["AzureAd:CallbackPath"] = "Must start with '/'.";
 
+        var providerValue = getValue("Database:Provider");
+        var provider = ParseProvider(providerValue);
+        if (!string.IsNullOrWhiteSpace(providerValue) && provider is null)
+            problems["Database:Provider"] = "Select a supported database type.";
+
         var connectionString = getValue("ConnectionStrings:Gateway");
-        if (!string.IsNullOrWhiteSpace(connectionString))
+        if (provider == DatabaseProvider.SqlServer && !string.IsNullOrWhiteSpace(connectionString))
         {
             try
             {
@@ -113,14 +120,33 @@ public static class SetupValidator
         }
 
         if (checkDatabase
+            && provider is { } selected
             && !problems.ContainsKey("ConnectionStrings:Gateway")
             && !string.IsNullOrWhiteSpace(connectionString))
         {
             try
             {
-                var builder = new SqlConnectionStringBuilder(connectionString) { ConnectTimeout = 5 };
-                await using var connection = new SqlConnection(builder.ConnectionString);
-                await connection.OpenAsync(ct);
+                var effectiveConnectionString = selected == DatabaseProvider.SqlServer
+                    ? new SqlConnectionStringBuilder(connectionString) { ConnectTimeout = 5 }.ConnectionString
+                    : connectionString;
+
+                if (selected == DatabaseProvider.Sqlite)
+                {
+                    // CanConnectAsync reports false for a SQLite file that does not exist yet.
+                    // Opening the connection with ReadWriteCreate creates the file instead.
+                    await using var sqlite = new Microsoft.Data.Sqlite.SqliteConnection(effectiveConnectionString);
+                    await sqlite.OpenAsync(ct);
+                }
+                else
+                {
+                    var options = new DbContextOptionsBuilder<GatewayDb>()
+                        .UseDatabaseProvider(selected, effectiveConnectionString)
+                        .Options;
+
+                    await using var context = new GatewayDb(options);
+                    if (!await context.Database.CanConnectAsync(ct))
+                        throw new InvalidOperationException("The database is not reachable.");
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -130,4 +156,7 @@ public static class SetupValidator
 
         return problems;
     }
+
+    private static DatabaseProvider? ParseProvider(string? value) =>
+        Enum.TryParse<DatabaseProvider>(value, ignoreCase: true, out var provider) ? provider : null;
 }

@@ -42,7 +42,7 @@ public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
     public JsonElement ExtractResult(JsonElement envelope)
     {
         if (envelope.TryGetProperty("error", out var error))
-            throw new InvalidOperationException("Downstream MCP error: " + error.GetRawText());
+            throw new McpDownstreamErrorException("Downstream MCP error: " + error.GetRawText());
 
         return envelope.GetProperty("result").Clone();
     }
@@ -87,3 +87,8 @@ public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
         throw new InvalidOperationException("No JSON-RPC result found in SSE response.");
     }
 }
+
+/// <summary>
+///     The downstream MCP server answered with an explicit JSON-RPC error.
+/// </summary>
+public sealed class McpDownstreamErrorException(string message) : InvalidOperationException(message);

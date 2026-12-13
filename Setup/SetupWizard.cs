@@ -8,10 +8,11 @@ public enum SetupFieldKind
     Secret,
     Multiline,
     Checkbox,
-    CertificateFile
+    CertificateFile,
+    Select
 }
 
-public sealed record SetupField(string Key, string Label, SetupFieldKind Kind, bool Required, string Help, string? Placeholder = null);
+public sealed record SetupField(string Key, string Label, SetupFieldKind Kind, bool Required, string Help, string? Placeholder = null, string? DefaultValue = null);
 
 public sealed record SetupStep(string Title, string Intro, IReadOnlyList<SetupField> Fields);
 
@@ -24,14 +25,20 @@ public static class SetupWizard
     [
         new SetupStep(
             "Database",
-            "Connection to the SQL Server database used by the gateway. Migrations run automatically at startup.",
+            "Database type and connection used by the gateway. Migrations run automatically at startup.",
             [
+                new SetupField(
+                    "Database:Provider",
+                    "Database type",
+                    SetupFieldKind.Select,
+                    true,
+                    "Choose SQL Server or SQLite. Saved to appsettings.json because it is needed before the database is opened."),
                 new SetupField(
                     "ConnectionStrings:Gateway",
                     "Gateway connection string",
                     SetupFieldKind.Text,
                     true,
-                    "SQL Server connection string. Edit the value shown, including credentials if used.",
+                    "Connection string for the selected database type. Edit the value shown, including credentials if used. For SQLite, leave blank to use HQ.MCPGateway.db in the app data folder (C:\\ProgramData\\HQ.MCPGateway).",
                     "Server=localhost;Database=HQ.MCPGateway;Trusted_Connection=True;TrustServerCertificate=True;")
             ]),
 
@@ -40,23 +47,26 @@ public static class SetupWizard
             "App registration used for interactive sign-in and delegated token acquisition.",
             [
                 new SetupField("AzureAd:Instance", "Authority URL", SetupFieldKind.Text, true,
-                    "For example https://login.microsoftonline.com/"),
+                    "For example https://login.microsoftonline.com/",
+                    DefaultValue: "https://login.microsoftonline.com/"),
                 new SetupField("AzureAd:TenantId", "Tenant ID", SetupFieldKind.Text, true,
                     "Microsoft Entra tenant ID."),
                 new SetupField("AzureAd:ClientId", "Client ID", SetupFieldKind.Text, true,
                     "Application (client) ID of the gateway app registration."),
                 new SetupField("AzureAd:CallbackPath", "Callback path", SetupFieldKind.Text, true,
-                    "Usually /signin-oidc."),
+                    "Usually /signin-oidc.",
+                    DefaultValue: "/signin-oidc"),
                 new SetupField("AzureAd:Audience", "Audience", SetupFieldKind.Text, false,
                     "Application ID URI accepted as the token audience (optional)."),
                 new SetupField("AzureAd:ClientSecret", "Client secret", SetupFieldKind.Secret, false,
                     "Required unless a client certificate file is provided. Leave blank to keep the existing value."),
                 new SetupField("AzureAd:ClientCertificateFile", "Client certificate file", SetupFieldKind.CertificateFile, false,
-                    "Select a .pfx in the app root, or create one (saved to the app root). Preferred over the secret when present."),
+                    "Select a .pfx in the app data folder (C:\\ProgramData\\HQ.MCPGateway), or create one (saved there). Preferred over the secret when present."),
                 new SetupField("AzureAd:ClientCertificatePassword", "Client certificate password", SetupFieldKind.Secret, false,
                     "Password for the certificate, if any. Leave blank to keep the existing value."),
                 new SetupField("AzureAd:GraphUserReadScope", "Graph user read scope", SetupFieldKind.Text, true,
-                    "For example https://graph.microsoft.com/User.ReadBasic.All")
+                    "For example https://graph.microsoft.com/User.ReadBasic.All",
+                    DefaultValue: "https://graph.microsoft.com/User.ReadBasic.All")
             ]),
 
         new SetupStep(
@@ -74,13 +84,13 @@ public static class SetupWizard
                     "One client ID per line."),
                 new SetupField("OAuth:SigningCertificateFile", "Signing certificate file",
                     SetupFieldKind.CertificateFile, true,
-                    "Select a .pfx in the app root, or create one. Used to sign OAuth tokens."),
+                    "Select a .pfx in the app data folder, or create one. Used to sign tokens."),
                 new SetupField("OAuth:SigningCertificatePassword", "Signing certificate password",
                     SetupFieldKind.Secret, true,
                     "Password for the signing .pfx."),
                 new SetupField("OAuth:EncryptionCertificateFile", "Encryption certificate file",
                     SetupFieldKind.CertificateFile, true,
-                    "Select a .pfx in the app root, or create one. Encrypts OAuth tokens and the Data Protection key ring."),
+                    "Select a .pfx in the app data folder, or create one. Encrypts OAuth tokens and the Data Protection key ring."),
                 new SetupField("OAuth:EncryptionCertificatePassword", "Encryption certificate password",
                     SetupFieldKind.Secret, true,
                     "Password for the encryption .pfx.")

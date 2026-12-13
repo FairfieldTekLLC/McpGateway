@@ -4,10 +4,12 @@ using System.Text;
 using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Controllers;
+using HQ.MCPGateway.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using OpenIddict.Abstractions;
@@ -103,6 +105,8 @@ public sealed class OAuthRegistrationRequestLimitTests
             o.EnableDynamicRegistration = true;
         });
         builder.Services.Configure<GatewayOptions>(_ => { });
+        // The controller requires the database; none of these tests reach the query.
+        builder.Services.AddDbContext<GatewayDb>(o => o.UseSqlite("Data Source=:memory:"));
         builder.Services.AddSingleton<IOpenIddictApplicationManager>(
             DispatchProxy.Create<IOpenIddictApplicationManager, ThrowingProxy>());
 

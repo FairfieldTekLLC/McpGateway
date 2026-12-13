@@ -88,6 +88,18 @@ public sealed class GatewayDb(
         builder.Entity<ExecutionAudit>(entity =>
         {
             entity.HasIndex(x => x.OccurredAt);
+            entity.HasIndex(x => x.CorrelationId);
+
+            // SQLite cannot translate
+            // SQL Server keeps its native datetimeoffset column, which is what the migrations created.
+            if (Database.IsSqlite())
+            {
+                entity.Property(x => x.OccurredAt)
+                    .HasConversion(
+                        v => v.UtcDateTime,
+                        v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)));
+            }
+
             entity.Property(x => x.EventCode).HasMaxLength(120);
             entity.Property(x => x.ErrorCode).HasMaxLength(120);
             entity.Property(x => x.ErrorType).HasMaxLength(200);

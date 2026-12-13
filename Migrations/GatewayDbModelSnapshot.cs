@@ -47,6 +47,9 @@ namespace HQ.MCPGateway.Migrations
                     b.Property<string>("ContextJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<long?>("DurationMs")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ErrorCode")
                         .HasMaxLength(120)
                         .HasColumnType("nvarchar(120)");
@@ -63,6 +66,10 @@ namespace HQ.MCPGateway.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("datetimeoffset");
 
@@ -71,16 +78,27 @@ namespace HQ.MCPGateway.Migrations
                         .HasMaxLength(450)
                         .HasColumnType("nvarchar(450)");
 
+                    b.Property<long?>("RequestBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ResponseBytes")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("ResultJson")
                         .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("Success")
                         .HasColumnType("bit");
 
+                    b.Property<bool?>("UpstreamResponded")
+                        .HasColumnType("bit");
+
                     b.Property<int?>("ToolId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CorrelationId");
 
                     b.HasIndex("OccurredAt");
 

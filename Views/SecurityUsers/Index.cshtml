@@ -2,7 +2,7 @@
 
 <h2>Logged-in users</h2>
 
-<table>
+<table class="responsive-cards">
     <thead>
     <tr>
         <th>User</th>
@@ -24,13 +24,13 @@
                 : "Unknown user";
 
         <tr>
-            <td>@userName</td>
-            <td>@user.Email</td>
-            <td>@(user.IsActive ? "Yes" : "No")</td>
-            <td>@(user.IsGatewayAdmin ? "Yes" : "No")</td>
-            <td>@(user.LastMcpSeenUtc?.ToString("u") ?? "-")</td>
-            <td>@(user.LastWebSeenUtc?.ToString("u") ?? "-")</td>
-            <td>@user.CreatedUtc.ToString("u")</td>
+            <td data-label="User">@userName</td>
+            <td data-label="Email">@user.Email</td>
+            <td data-label="Active">@(user.IsActive ? "Yes" : "No")</td>
+            <td data-label="Gateway Admin">@(user.IsGatewayAdmin ? "Yes" : "No")</td>
+            <td data-label="Last MCP Seen (UTC)">@(user.LastMcpSeenUtc?.ToString("u") ?? "-")</td>
+            <td data-label="Last Web Seen (UTC)">@(user.LastWebSeenUtc?.ToString("u") ?? "-")</td>
+            <td data-label="Created (UTC)">@user.CreatedUtc.ToString("u")</td>
         </tr>
     }
     </tbody>

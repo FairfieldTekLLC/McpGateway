@@ -28,6 +28,15 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
             callsToday = update.CallsToday,
             policyViolationsTotal = update.PolicyViolationsTotal,
             blockedTools = update.BlockedTools,
+            failedCallsToday = update.FailedCallsToday,
+            errorRatePercent = update.ErrorRatePercent,
+            rateLimitHitsToday = update.RateLimitHitsToday,
+            avgLatencyMs = update.AvgLatencyMs,
+            p95LatencyMs = update.P95LatencyMs,
+            avgRequestBytes = update.AvgRequestBytes,
+            avgResponseBytes = update.AvgResponseBytes,
+            totalPayloadBytes = update.TotalPayloadBytes,
+            serverHealth = update.ServerHealth,
             topUsers = update.TopUsers.Select(u => new
             {
                 u.Subject,

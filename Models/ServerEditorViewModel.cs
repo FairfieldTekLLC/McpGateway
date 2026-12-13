@@ -12,7 +12,7 @@ public sealed class ServerEditorViewModel
     public string Name { get; set; } = "";
 
     [Required]
-    [HttpsUrl]
+    [HttpUrl]
     [MaxLength(2048)]
     public string Endpoint { get; set; } = "";
 

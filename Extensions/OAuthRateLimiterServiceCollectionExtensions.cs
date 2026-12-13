@@ -1,7 +1,9 @@
 using System.Threading.RateLimiting;
+using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace HQ.MCPGateway.Extensions;
 
@@ -9,9 +11,18 @@ public static class OAuthRateLimiterServiceCollectionExtensions
 {
     public static IServiceCollection AddGatewayOAuthRateLimiting(this IServiceCollection services)
     {
+        services.TryAddSingleton<RateLimitMetrics>();
+
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+            // Count rejections in memory only: writing to the database here would amplify a flood.
+            options.OnRejected = (context, _) =>
+            {
+                context.HttpContext.RequestServices.GetService<RateLimitMetrics>()?.RecordRejection();
+                return ValueTask.CompletedTask;
+            };
 
             // Global back-pressure to reduce thread/connection pressure during anonymous floods.
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>

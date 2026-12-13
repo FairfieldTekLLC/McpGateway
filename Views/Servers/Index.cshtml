@@ -3,8 +3,149 @@
 
 <div class="page-header">
     <h2>Registered MCP servers</h2>
-    <a asp-action="Create" class="btn-linkish">Register server</a>
+    <div>
+        <a asp-action="Create" class="btn-linkish">Register server</a>
+        <a asp-action="Export" class="btn-linkish">Export configuration</a>
+        <button type="button" id="importOpen" class="btn-linkish">Import configuration</button>
+    </div>
 </div>
+
+<style>
+    button.btn-linkish { border: 0; cursor: pointer; font: inherit; font-weight: 600; }
+    .import-dialog { width: min(640px, 92vw); border: 1px solid #c8ccd0; border-radius: .5rem; padding: 1.2rem; }
+    .import-dialog h3 { margin-top: 0; }
+    .import-dialog .import-actions { display: flex; gap: .5rem; margin-top: .8rem; }
+    .import-log { list-style: none; margin: 1rem 0 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+    .import-log li { padding: .25rem 0; overflow-wrap: anywhere; }
+    .import-log li.ok { color: #065f46; }
+    .import-log li.error { color: #b42318; }
+</style>
+
+<dialog id="importDialog" class="import-dialog">
+    <h3>Import configuration</h3>
+    <form id="importForm" asp-action="Import" method="post" enctype="multipart/form-data"
+          data-discover-url="@Url.Action("DiscoverTools")">
+        <p>Choose an exported MCP server file. Servers with the same name are overwritten. Tools are then discovered for each imported server.</p>
+        <input type="file" id="importFile" name="file" accept=".json,application/json" required/>
+        <div class="import-actions">
+            <button type="submit" id="importStart">Import</button>
+            <button type="button" id="importClose">Close</button>
+        </div>
+    </form>
+    <ul id="importLog" class="import-log" role="status" aria-live="polite"></ul>
+</dialog>
+
+<script>
+    (function () {
+        const dialog = document.getElementById('importDialog');
+        const form = document.getElementById('importForm');
+        const fileInput = document.getElementById('importFile');
+        const startButton = document.getElementById('importStart');
+        const closeButton = document.getElementById('importClose');
+        const log = document.getElementById('importLog');
+        let busy = false;
+        let changed = false;
+
+        function addLine(text, kind) {
+            const li = document.createElement('li');
+            li.textContent = text;
+            if (kind) li.className = kind;
+            log.appendChild(li);
+            li.scrollIntoView({ block: 'nearest' });
+            return li;
+        }
+
+        async function readJson(response) {
+            try { return await response.json(); } catch { return null; }
+        }
+
+        function post(url, body) {
+            return fetch(url, {
+                method: 'POST',
+                body: body,
+                credentials: 'same-origin',
+                headers: { 'Accept': 'application/json' }
+            });
+        }
+
+        document.getElementById('importOpen').addEventListener('click', function () {
+            form.reset();
+            log.replaceChildren();
+            dialog.showModal();
+        });
+
+        closeButton.addEventListener('click', function () { dialog.close(); });
+
+        // Esc must not close the dialog while an import is running.
+        dialog.addEventListener('cancel', function (e) { if (busy) e.preventDefault(); });
+
+        // Show the imported servers and their tool counts.
+        dialog.addEventListener('close', function () { if (changed) window.location.reload(); });
+
+        form.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            if (busy) return;
+
+            busy = true;
+            startButton.disabled = true;
+            closeButton.disabled = true;
+            log.replaceChildren();
+
+            const token = form.querySelector('input[name="__RequestVerificationToken"]').value;
+
+            try {
+                addLine('Importing ' + fileInput.files[0].name + '...');
+
+                const response = await post(form.action, new FormData(form));
+                const data = await readJson(response);
+                if (!response.ok || !data) {
+                    addLine((data && data.error) || 'Import failed (HTTP ' + response.status + ').', 'error');
+                    return;
+                }
+
+                changed = true;
+                addLine('Imported: ' + data.added + ' added, ' + data.updated + ' updated, ' + data.skipped.length + ' skipped.', 'ok');
+                for (const reason of data.skipped) addLine('Skipped ' + reason, 'error');
+
+                // One server at a time, so the list shows progress and a slow server does not block the others' results.
+                for (const server of data.servers) {
+                    if (!server.enabled) {
+                        addLine(server.name + ': disabled, tools not discovered.');
+                        continue;
+                    }
+
+                    const line = addLine(server.name + ': discovering tools...');
+                    const body = new FormData();
+                    body.append('id', server.id);
+                    body.append('__RequestVerificationToken', token);
+
+                    try {
+                        const r = await post(form.dataset.discoverUrl, body);
+                        const result = await readJson(r);
+                        if (r.ok && result && result.ok) {
+                            line.textContent = server.name + ': ' + result.count + ' tools discovered.';
+                            line.className = 'ok';
+                        } else {
+                            line.textContent = server.name + ': ' + ((result && result.error) || 'discovery failed (HTTP ' + r.status + ').');
+                            line.className = 'error';
+                        }
+                    } catch {
+                        line.textContent = server.name + ': discovery request failed.';
+                        line.className = 'error';
+                    }
+                }
+
+                addLine('Finished. Close this window to refresh the server list.');
+            } catch {
+                addLine('Import request failed.', 'error');
+            } finally {
+                busy = false;
+                startButton.disabled = false;
+                closeButton.disabled = false;
+            }
+        });
+    })();
+</script>
 
 @if (TempData["Message"] is string message)
 {
@@ -18,13 +159,14 @@
 else
 {
     <div class="servers-table">
-        <table>
+        <table class="responsive-cards">
             <thead>
             <tr>
                 <th>Name</th>
                 <th>Endpoint</th>
                 <th>Website</th>
                 <th>Authentication</th>
+                <th>Tools</th>
                 <th>Status</th>
                 <th>Actions</th>
             </tr>
@@ -33,24 +175,26 @@ else
             @foreach (var s in Model)
             {
                 var websiteUrl = s.Endpoint;
+                var toolCount = ViewData["ToolCounts"] is Dictionary<int, int> counts && counts.TryGetValue(s.Id, out var n) ? n : 0;
                 if (Uri.TryCreate(s.Endpoint, UriKind.Absolute, out var endpointUri))
                     websiteUrl = endpointUri.GetLeftPart(UriPartial.Authority);
 
                 <tr>
-                    <td>
+                    <td data-label="Name">
                         <strong>@s.Name</strong>
                     </td>
-                    <td class="endpoint">@s.Endpoint</td>
-                    <td>
+                    <td class="endpoint" data-label="Endpoint">@s.Endpoint</td>
+                    <td data-label="Website">
                         <a target="_blank" rel="noopener noreferrer" href="@websiteUrl">@websiteUrl</a>
                     </td>
-                    <td>@s.Authentication</td>
-                    <td>
+                    <td data-label="Authentication">@s.Authentication</td>
+                    <td data-label="Tools">@toolCount</td>
+                    <td data-label="Status">
                         <span class="pill @(s.Enabled ? "status-enabled" : "status-disabled")">
                             @(s.Enabled ? "Enabled" : "Disabled")
                         </span>
                     </td>
-                    <td>
+                    <td data-label="Actions">
                         <details class="actions-dropdown">
                             <summary class="actions-summary">Actions</summary>
                             <div class="actions-menu">

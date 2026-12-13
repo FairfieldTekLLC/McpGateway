@@ -20,13 +20,38 @@ body { font: 16px system-ui; margin: 2rem 0; max-width: none; padding: 0 3rem; b
 a { color: var(--link); }
 table { border-collapse: collapse; width: 100%; }
 
+img, video, iframe { max-width: 100%; height: auto; }
+
+main { overflow-x: auto; }
+
+@media (max-width: 900px) {
+    body { padding: 0 1rem; margin: 1rem 0; }
+    .taskbar { position: static; flex-direction: column; align-items: stretch; }
+    .taskbar-nav { flex-direction: column; }
+    .taskbar-link { display: block; }
+    .theme-picker { display: flex; align-items: center; gap: .4rem; }
+    .cert-cell { flex-wrap: wrap; }
+    .cert-cell select { min-width: 0; }
+    .config-table th, .config-table td { padding: .4rem; }
+    input, select, textarea, button { font-size: 16px; }
+    th, td { padding: .5rem; }
+
+    /* Stack labelled tables into cards on phones. */
+    table.responsive-cards thead { display: none; }
+    table.responsive-cards, table.responsive-cards tbody, table.responsive-cards tr, table.responsive-cards td { display: block; width: 100%; }
+    table.responsive-cards tr { border: 1px solid var(--border); border-radius: .5rem; margin-bottom: .75rem; padding: .25rem .5rem; }
+    table.responsive-cards td { border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: .75rem; }
+    table.responsive-cards td:last-child { border-bottom: 0; }
+    table.responsive-cards td::before { content: attr(data-label); font-weight: 600; color: var(--link); flex: 0 0 40%; }
+}
+
 .config-table th:nth-child(1), .config-table td:nth-child(1) { width: 5rem; }
 .config-table th:nth-child(2), .config-table td:nth-child(2) { width: 22%; }
 .config-table th:nth-child(4), .config-table td:nth-child(4) { width: 10rem; }
 .config-table input[type="text"], .config-table select { width: 100%; box-sizing: border-box; }
 .cert-cell { display: flex; gap: .4rem; align-items: center; }
 .cert-cell select { flex: 1; min-width: 12rem; }
-.config-value { width: 100%; min-width: 45rem; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; resize: vertical; }
+.config-value { width: 100%; min-width: 0; box-sizing: border-box; font-family: ui-monospace, Consolas, monospace; resize: vertical; }
 th, td { border-bottom: 1px solid var(--border); padding: .7rem; text-align: left; }
 input, select { padding: .5rem; max-width: 100%; background: var(--input-bg); color: var(--fg); border: 1px solid var(--border); }
 label { display: block; margin-top: 1rem; }
@@ -54,6 +79,34 @@ header { border-bottom: 2px solid var(--header-border); }
     flex-wrap: wrap;
 }
 
+.taskbar-menu {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem;
+    flex: 1;
+}
+
+.taskbar-toggle {
+    display: none;
+    margin: 0;
+    padding: .5rem .6rem;
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: .4rem;
+    cursor: pointer;
+    line-height: 0;
+}
+
+.taskbar-toggle-bar {
+    display: block;
+    width: 1.25rem;
+    height: 2px;
+    margin: .25rem 0;
+    background: currentColor;
+}
+
 .taskbar-link {
     display: inline-block;
     padding: .4rem .65rem;
@@ -76,6 +129,16 @@ header { border-bottom: 2px solid var(--header-border); }
 
 .theme-picker { margin: 0; display: flex; align-items: center; gap: .5rem; }
 .theme-picker label { margin: 0; white-space: nowrap; }
+
+/* Mobile hamburger menu. Must come after the base .taskbar-* rules so it wins the cascade. */
+@media (max-width: 900px) {
+    .taskbar { position: static; flex-direction: column; align-items: stretch; }
+    .taskbar-toggle { display: inline-block; align-self: flex-start; }
+    .taskbar-menu { display: none; flex-direction: column; align-items: stretch; }
+    .taskbar.is-open .taskbar-menu { display: flex; }
+    .taskbar-nav { flex-direction: column; }
+    .taskbar-link { display: block; }
+}
 
 html[data-theme='dark'] .taskbar {
     background: color-mix(in srgb, var(--bg) 88%, #60a5fa 12%);

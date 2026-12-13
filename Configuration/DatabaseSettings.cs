@@ -1,24 +1,18 @@
 using System.Text.Json.Nodes;
-using Microsoft.Data.SqlClient;
+using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Configuration;
 
 /// <summary>
-/// Persists application settings in <c>dbo.AppSettings</c>. Only <c>ConnectionStrings:Gateway</c>
+/// Persists application settings in <c>dbo.AppSettings</c> through EF Core, so the same code works for
+/// every supported <see cref="DatabaseProvider"/>. Only <c>ConnectionStrings:Gateway</c>
 /// remains in appsettings.json, because it is required before the database can be opened.
 /// Keys use colon-separated configuration paths; arrays are stored as <c>Key:0</c>, <c>Key:1</c>, ...
 /// </summary>
 public static class DatabaseSettings
 {
-    /// <summary>Idempotent DDL shared by the EF migration and the runtime loader/saver.</summary>
-    public const string CreateTableSql = """
-        IF OBJECT_ID(N'dbo.AppSettings', N'U') IS NULL
-        CREATE TABLE dbo.AppSettings (
-            [Key] nvarchar(450) NOT NULL CONSTRAINT PK_AppSettings PRIMARY KEY,
-            [Value] nvarchar(max) NULL
-        );
-        """;
-
     private static readonly Dictionary<string, string?> Defaults = new(StringComparer.Ordinal)
     {
         ["Database:ApplyMigrationsOnStartup"] = "true"
@@ -28,32 +22,28 @@ public static class DatabaseSettings
     /// Loads all stored settings except connection strings. Returns defaults only when the
     /// connection string is missing or the database cannot be reached; setup validation reports that case.
     /// </summary>
-    public static async Task<Dictionary<string, string?>> LoadAsync(string? connectionString, CancellationToken ct = default)
+    public static async Task<Dictionary<string, string?>> LoadAsync(
+        DatabaseProvider provider,
+        string? connectionString,
+        CancellationToken ct = default)
     {
         var settings = new Dictionary<string, string?>(Defaults, StringComparer.Ordinal);
         if (string.IsNullOrWhiteSpace(connectionString)) return settings;
 
         try
         {
-            await using var connection = new SqlConnection(connectionString);
-            await connection.OpenAsync(ct);
+            await using var db = CreateContext(provider, connectionString);
 
-            await using (var create = new SqlCommand(CreateTableSql, connection))
-                await create.ExecuteNonQueryAsync(ct);
-
-            await using var read = new SqlCommand("SELECT [Key], [Value] FROM dbo.AppSettings", connection);
-            await using var reader = await read.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
+            var rows = await db.AppSettings.AsNoTracking().ToListAsync(ct);
+            foreach (var row in rows)
             {
-                var key = reader.GetString(0);
-                if (key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase)) continue;
-
-                settings[key] = reader.IsDBNull(1) ? null : reader.GetString(1);
+                if (row.Key.StartsWith("ConnectionStrings:", StringComparison.OrdinalIgnoreCase)) continue;
+                settings[row.Key] = row.Value;
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Unreachable database: the setup validator reports the connection problem.
+            // Unreachable database or missing table: the setup validator reports the connection problem.
         }
 
         return settings;
@@ -64,44 +54,50 @@ public static class DatabaseSettings
     /// A null value removes the key.
     /// </summary>
     public static async Task SaveAsync(
+        DatabaseProvider provider,
         string connectionString,
         IReadOnlyDictionary<string, JsonNode?> updates,
         CancellationToken ct = default)
     {
-        var rows = new List<(string Key, string? Value)>();
+        var rows = new List<AppSetting>();
         foreach (var (key, node) in updates)
             Flatten(key, node, rows);
 
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(ct);
+        await using var db = CreateContext(provider, connectionString);
 
-        await using (var create = new SqlCommand(CreateTableSql, connection))
-            await create.ExecuteNonQueryAsync(ct);
+        // SQLite has no migrations yet, so the schema is created from the model.
+        // SQL Server applies its migrations.
+        if (provider == DatabaseProvider.Sqlite)
+            await db.Database.EnsureCreatedAsync(ct);
+        else
+            await db.Database.MigrateAsync(ct);
 
-        await using var tx = connection.BeginTransaction();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         foreach (var key in updates.Keys)
         {
-            await using var delete = new SqlCommand(
-                "DELETE FROM dbo.AppSettings WHERE [Key] = @key OR [Key] LIKE @prefix", connection, tx);
-            delete.Parameters.AddWithValue("@key", key);
-            delete.Parameters.AddWithValue("@prefix", key + ":%");
-            await delete.ExecuteNonQueryAsync(ct);
+            var prefix = key + ":";
+            await db.AppSettings
+                .Where(s => s.Key == key || s.Key.StartsWith(prefix))
+                .ExecuteDeleteAsync(ct);
         }
 
-        foreach (var (key, value) in rows)
-        {
-            await using var insert = new SqlCommand(
-                "INSERT INTO dbo.AppSettings ([Key], [Value]) VALUES (@key, @value)", connection, tx);
-            insert.Parameters.AddWithValue("@key", key);
-            insert.Parameters.AddWithValue("@value", (object?)value ?? DBNull.Value);
-            await insert.ExecuteNonQueryAsync(ct);
-        }
-
+        db.AppSettings.AddRange(rows);
+        await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
     }
 
-    private static void Flatten(string key, JsonNode? node, List<(string Key, string? Value)> rows)
+    private static GatewayDb CreateContext(DatabaseProvider provider, string connectionString)
+    {
+        var options = new DbContextOptionsBuilder<GatewayDb>()
+            .UseDatabaseProvider(provider, connectionString)
+            .UseOpenIddict()
+            .Options;
+
+        return new GatewayDb(options);
+    }
+
+    private static void Flatten(string key, JsonNode? node, List<AppSetting> rows)
     {
         switch (node)
         {
@@ -119,7 +115,11 @@ public static class DatabaseSettings
                 return;
 
             case JsonValue value:
-                rows.Add((key, value.TryGetValue<string>(out var text) ? text : value.ToJsonString()));
+                rows.Add(new AppSetting
+                {
+                    Key = key,
+                    Value = value.TryGetValue<string>(out var text) ? text : value.ToJsonString()
+                });
                 return;
         }
     }

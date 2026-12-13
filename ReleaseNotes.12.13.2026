@@ -1,0 +1,114 @@
+HQ.MCPGateway Release Notes - 12/13/2026
+==========================================
+
+Summary
+-------
+Fixes for masked "unhandled errors in a TaskGroup" failures seen from MCP clients under load,
+better health reporting, reliable correlationId lookups in the audit log, and a mobile
+hamburger menu.
+
+
+1. MCP endpoint: DB failures no longer return HTTP 500
+------------------------------------------------------
+Problem:
+  McpController.Post called users.UpsertAsync outside its try block. Any failure in the
+  DB-backed user lookup (timeout, deadlock, pool exhaustion under concurrent sessions)
+  escaped as an HTTP 500. Python MCP clients (for example Open WebUI) surface that as
+  "unhandled errors in a TaskGroup (1 sub-exception)" and may then drop the tool set.
+  The gateway itself never produces that message.
+
+Fix:
+  - Controllers/McpController.cs: the user upsert and active-user check now run inside the
+	try block. Failures return a JSON-RPC -32603 error that includes a correlationId and are
+	logged with the full exception.
+
+Tests:
+  - New: tests/HQ.MCPGateway.IntegrationTests/McpControllerFailureTests.cs
+	(Post_ReturnsJsonRpcError_WhenUserUpsertFails). Failed before the fix, passes after.
+  - Fixed OutboundAuthEntraRoutingTests.cs: removed a stale extra constructor argument for
+	OutboundAuth that was stopping the test project from building.
+
+
+2. Readiness health check covers downstream servers
+---------------------------------------------------
+  - New: Health/DownstreamServersHealthCheck.cs, registered in Program.cs as
+	"downstream-servers" with the "ready" tag.
+  - Sends a HEAD request to every enabled downstream MCP server in parallel (3 second timeout).
+	Any HTTP response, including 401, counts as reachable.
+  - Unreachable servers report Degraded (HTTP 200), so one dead server does not take the
+	gateway out of rotation. Failure to read the server list reports Unhealthy.
+  - Note: /health/ready already checked database connectivity before this change.
+  - Limitation: the default response only shows the status text. Failing server names are in
+	the check data.
+
+
+3. Audit-log lookup by correlationId (get_log_entry)
+----------------------------------------------------
+Problem:
+  get_log_entry(correlationId) returned "Log entry was not found" for IDs returned in error
+  responses, because audit rows were only written by GatewayService.ExecuteAsync and the
+  access-denied path. Gateway-level errors wrote no row, and downstream servers' own
+  correlationIds were never stored.
+
+Fix:
+  - New: Services/GatewayErrorAuditor.cs (registered in Program.cs). Best-effort audit rows for
+	gateway-level errors, with the request correlationId. Event codes:
+	  GATEWAY_INVALID_ARGUMENT, GATEWAY_PERMISSION_DENIED, GATEWAY_INTERNAL_ERROR
+  - McpController now calls the auditor from its argument, permission and internal-error handlers.
+  - Services/McpClient.cs: forwards the gateway's X-Correlation-ID header to downstream servers.
+  - Services/GatewayService.cs: after a successful tool call, a correlationId found in the
+	downstream result is stored in the audit row's ContextJson as downstreamCorrelationId.
+  - Services/McpDispatcher.cs: get_log_entry now matches the gateway correlationId or a stored
+	downstream correlationId.
+
+Notes:
+  - Errors that occurred before this release have no audit rows and still will not resolve.
+  - The downstream ID is only captured when the downstream server returns it in the result body.
+	Failed downstream calls do not store it.
+
+
+4. Mobile navigation: hamburger menu
+------------------------------------
+  - Views/Shared/_Layout.cshtml: added a hamburger toggle button and wrapped the nav links and
+	theme picker in a collapsible container.
+  - wwwroot/css/style.css: at 900px wide and below, the menu is collapsed behind the hamburger
+	button. Desktop layout is unchanged. The mobile rules are placed after the base taskbar rules
+	so they win the cascade.
+  - wwwroot/js/app.js: toggles the menu open and closed and updates aria-expanded.
+  - Requires an app restart so the updated layout is loaded.
+
+
+Files changed
+-------------
+  Modified:
+	Controllers/McpController.cs
+	Program.cs
+	Services/GatewayService.cs
+	Services/McpClient.cs
+	Services/McpDispatcher.cs
+	Views/Shared/_Layout.cshtml
+	wwwroot/css/style.css
+	wwwroot/js/app.js
+	tests/HQ.MCPGateway.IntegrationTests/OutboundAuthEntraRoutingTests.cs
+  Added:
+	Health/DownstreamServersHealthCheck.cs
+	Services/GatewayErrorAuditor.cs
+	tests/HQ.MCPGateway.IntegrationTests/McpControllerFailureTests.cs
+	tests/HQ.MCPGateway.IntegrationTests/CorrelationAndHealthTests.cs
+	ReleaseNotes.12.13.2026
+
+Test status
+-----------
+All 44 integration tests passed at the last test run (up from 32). The 12 new tests in
+CorrelationAndHealthTests.cs cover gateway error auditing, X-Correlation-ID forwarding,
+downstream correlationId capture, get_log_entry lookup by gateway or downstream id (including
+principal scoping), and DownstreamServersHealthCheck (Healthy, Degraded, Unhealthy). The mobile
+menu and CSS fixes touched only CSS, Razor and JS and have no automated tests. None of these
+changes have been verified against a live deployment.
+
+
+Known open items
+----------------
+  - GitHub MCP token refresh: access token reported expired while authenticated: true. Not investigated.
+  - hq-filesystemmcp has no /health/ready route (separate project).
+  - OCR endpoint name/location is undocumented.

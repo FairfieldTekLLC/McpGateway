@@ -1,5 +1,14 @@
 (function () {
-    var themeSelect = document.getElementById('theme');
+    var taskbar = document.getElementById('taskbar');
+    var taskbarToggle = document.getElementById('taskbarToggle');
+    if (taskbar && taskbarToggle) {
+        taskbarToggle.addEventListener('click', function () {
+            var open = taskbar.classList.toggle('is-open');
+            taskbarToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+    }
+
+    var themeSelect
     if (themeSelect) {
         themeSelect.addEventListener('change', function () {
             var value = themeSelect.value === 'dark' ? 'dark' : 'light';

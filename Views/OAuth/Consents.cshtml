@@ -13,7 +13,7 @@
 }
 else
 {
-    <table>
+    <table class="responsive-cards">
         <thead>
         <tr>
             <th>Application</th>
@@ -28,12 +28,12 @@ else
         @foreach (var grant in Model.Grants)
         {
             <tr>
-                <td>@grant.ClientName</td>
-                <td><code>@grant.ClientId</code></td>
-                <td><code>@grant.Scope</code></td>
-                <td>@grant.GrantedUtc.UtcDateTime.ToString("u")</td>
-                <td>@(grant.IsExpired ? "Expired" : "Active")</td>
-                <td>
+                <td data-label="Application">@grant.ClientName</td>
+                <td data-label="Client ID"><code>@grant.ClientId</code></td>
+                <td data-label="Scope"><code>@grant.Scope</code></td>
+                <td data-label="Granted (UTC)">@grant.GrantedUtc.UtcDateTime.ToString("u")</td>
+                <td data-label="Status">@(grant.IsExpired ? "Expired" : "Active")</td>
+                <td data-label="Action">
                     <form asp-controller="OAuth" asp-action="RevokeConsent" method="post" data-confirm="Revoke this consent?">
                         <input type="hidden" name="id" value="@grant.Id"/>
                         <button type="submit">Revoke</button>

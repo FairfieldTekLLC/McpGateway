@@ -38,12 +38,13 @@ public sealed class McpClient(
         string method,
         object? parameters,
         CancellationToken ct,
-        ClaimsPrincipal? user = null)
+        ClaimsPrincipal? user = null,
+        Action? onRequestSending = null)
     {
-        // Also covers servers that were saved before the https rule was added.
-        if (!HttpsUrlAttribute.IsHttps(server.Endpoint))
+        // Only web endpoints are called; other schemes (file, ftp) are refused.
+        if (!HttpUrlAttribute.IsHttpOrHttps(server.Endpoint))
             throw new InvalidOperationException(
-                $"MCP server '{server.Name}' endpoint must use https://.");
+                $"MCP server '{server.Name}' endpoint must use http:// or https://.");
 
         using var client = factory.CreateClient("mcp");
         using var deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -65,7 +66,8 @@ public sealed class McpClient(
                 string.IsNullOrWhiteSpace(session.SessionId) ? null : session.SessionId,
                 includeId: true,
                 expectEnvelope: true,
-                deadlineToken);
+                deadlineToken,
+                onRequestSending);
 
             return responseReader.ExtractResult(envelope!.Value);
         }
@@ -93,7 +95,8 @@ public sealed class McpClient(
                 string.IsNullOrWhiteSpace(freshSession.SessionId) ? null : freshSession.SessionId,
                 includeId: true,
                 expectEnvelope: true,
-                deadlineToken);
+                deadlineToken,
+                onRequestSending);
 
             return responseReader.ExtractResult(envelope!.Value);
         }
@@ -413,14 +416,22 @@ public sealed class McpClient(
         string? sessionId,
         bool includeId,
         bool expectEnvelope,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action? beforeSend = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, server.Endpoint);
         AddCommonHeaders(request, protocolVersion, sessionId);
 
+        // Forward the gateway correlation ID so downstream servers that honour X-Correlation-ID reuse it.
+        if (HQ.MCPGateway.Middleware.CorrelationContext.Current is { Length: > 0 } correlationId)
+            request.Headers.TryAddWithoutValidation(HQ.MCPGateway.Middleware.CorrelationIdMiddleware.HeaderName, correlationId);
+
         request.Content = BuildJsonRpcContent(method, parameters, includeId);
 
         await auth.ApplyAsync(request, server, ct, user);
+
+        // From here on the downstream server may have received the request.
+        beforeSend?.Invoke();
 
         using var response = await client.SendAsync(
             request,

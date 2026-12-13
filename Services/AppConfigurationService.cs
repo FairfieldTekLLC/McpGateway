@@ -35,7 +35,7 @@ public sealed class AppConfigurationService(
     {
         var rows = new List<ConfigurationRow>();
 
-        var dbSettings = await DatabaseSettings.LoadAsync(ConnectionString, ct);
+        var dbSettings = await DatabaseSettings.LoadAsync(configuration.GetDatabaseProvider(), ConnectionString, ct);
         foreach (var (key, value) in dbSettings.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase))
         {
             rows.Add(new ConfigurationRow { Key = key, Value = value, Source = ConfigurationSources.Database });
@@ -130,7 +130,7 @@ public sealed class AppConfigurationService(
         }
 
         if (dbUpdates.Count > 0)
-            await DatabaseSettings.SaveAsync(ConnectionString, dbUpdates, ct);
+            await DatabaseSettings.SaveAsync(configuration.GetDatabaseProvider(), ConnectionString, dbUpdates, ct);
 
         if (fileUpdates.Count > 0)
             ApplyToFile(fileUpdates);

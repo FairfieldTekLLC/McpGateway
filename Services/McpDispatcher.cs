@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using System.Text.Json;
+using HQ.MCPGateway.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Services;
 
-public sealed class McpDispatcher(GatewayService gateway, ILogger<McpDispatcher> logger) : IMcpDispatcher
+public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<McpDispatcher> logger) : IMcpDispatcher
 {
     public async Task<object> DispatchAsync(string principal, JsonElement parameters, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -36,6 +38,7 @@ public sealed class McpDispatcher(GatewayService gateway, ILogger<McpDispatcher>
                 OptInt(arguments, "limit", 100),
                 ct),
             "get_tool_schema" => await gateway.SchemaAsync(principal, GetRequiredInt(arguments, "toolId"), ct),
+            "get_log_entry" => await GetLogEntryAsync(principal, arguments, user, ct),
             _ => throw new ArgumentException("Unknown gateway tool")
         };
 
@@ -72,6 +75,57 @@ public sealed class McpDispatcher(GatewayService gateway, ILogger<McpDispatcher>
         }
 
         return new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(downstream) } } };
+    }
+
+    private async Task<object> GetLogEntryAsync(string principal, JsonElement arguments, ClaimsPrincipal user, CancellationToken ct)
+    {
+        long? id = arguments.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt64(out var parsedId)
+            ? parsedId
+            : null;
+        var correlationId = arguments.TryGetProperty("correlationId", out var cEl) && cEl.ValueKind == JsonValueKind.String
+            ? cEl.GetString()
+            : null;
+
+        if (id is null && string.IsNullOrWhiteSpace(correlationId))
+            throw new ArgumentException("Provide either 'id' or 'correlationId'.");
+
+        var isAdmin = user.IsInRole("Gateway.Admin");
+
+        // Non-admins get the same not-found response for other principals' entries, so existence is not leaked.
+        var query = db.Audits
+            .AsNoTracking()
+            .Where(a => isAdmin || a.PrincipalObjectId == principal);
+
+        query = id is long logId
+            ? query.Where(a => a.Id == logId)
+            : query.Where(a => a.CorrelationId == correlationId ||
+                               (a.ContextJson != null && a.ContextJson.Contains(correlationId!)));
+
+        var entry = await query
+            .OrderByDescending(a => a.Id)
+            .Select(a => new
+            {
+                a.Id,
+                a.CorrelationId,
+                a.OccurredAt,
+                a.PrincipalObjectId,
+                a.ToolId,
+                a.Success,
+                a.EventCode,
+                a.ErrorCode,
+                a.ErrorType,
+                a.DurationMs,
+                a.RequestBytes,
+                a.IdempotencyKey,
+                a.ContextJson
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (entry is null)
+            throw new ArgumentException("Log entry was not found.");
+
+        logger.LogInformation("Log entry {LogEntryId} retrieved by principal {Principal}", entry.Id, principal);
+        return entry;
     }
 
     private static JsonElement GetRequiredProperty(JsonElement obj, string name)

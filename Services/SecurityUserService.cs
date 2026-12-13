@@ -116,12 +116,17 @@ public sealed class SecurityUserService(GatewayDb db)
         }
     }
 
-    public Task<List<SecurityUser>> ListUsersAsync(CancellationToken ct)
+    public async Task<List<SecurityUser>> ListUsersAsync(CancellationToken ct)
     {
-        return db.SecurityUsers
+        // SQLite cannot translate DateTimeOffset expressions in ORDER BY,
+        // so the ordering is applied in memory after the rows are loaded.
+        var users = await db.SecurityUsers
             .AsNoTracking()
-            .OrderByDescending(x => x.LastMcpSeenUtc ?? x.LastWebSeenUtc ?? x.CreatedUtc)
             .ToListAsync(ct);
+
+        return users
+            .OrderByDescending(x => x.LastMcpSeenUtc ?? x.LastWebSeenUtc ?? x.CreatedUtc)
+            .ToList();
     }
 
     public async Task<string> GetPreferredThemeAsync(ClaimsPrincipal principal, CancellationToken ct)

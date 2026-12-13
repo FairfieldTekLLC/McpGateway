@@ -21,7 +21,7 @@ public class McpServer
     ///     Gets or sets the upstream server endpoint URL.
     /// </summary>
     [Required]
-    [HttpsUrl]
+    [HttpUrl]
     [MaxLength(2048)]
     public string Endpoint { get; set; } = "";
 
@@ -193,6 +193,12 @@ public class ExecutionAudit
     public string? IdempotencyKey { get; set; }
 
     /// <summary>
+    ///     Gets or sets the request correlation ID that produced this audit row.
+    /// </summary>
+    [MaxLength(128)]
+    public string? CorrelationId { get; set; }
+
+    /// <summary>
     ///     Gets or sets the serialized downstream result of a successful idempotent execution.
     /// </summary>
     public string? ResultJson { get; set; }
@@ -201,6 +207,27 @@ public class ExecutionAudit
     ///     Gets or sets optional structured audit context payload in JSON.
     /// </summary>
     public string? ContextJson { get; set; }
+
+    /// <summary>
+    ///     Gets or sets how long the upstream tool call took, in milliseconds. Null when no call was made.
+    /// </summary>
+    public long? DurationMs { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the size of the tool arguments JSON sent upstream, in UTF-8 bytes.
+    /// </summary>
+    public long? RequestBytes { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the size of the tool result JSON returned by the upstream server, in UTF-8 bytes.
+    /// </summary>
+    public long? ResponseBytes { get; set; }
+
+    /// <summary>
+    ///     Gets or sets whether the upstream server answered the call (a result or an explicit rejection).
+    ///     False for timeouts, connection errors and 5xx responses. Null when no call outcome was recorded.
+    /// </summary>
+    public bool? UpstreamResponded { get; set; }
 }
 
 /// <summary>

@@ -14,8 +14,14 @@ public partial class AddAppSettings : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        // Idempotent: the runtime loader/saver also creates this table if it is missing.
-        migrationBuilder.Sql(HQ.MCPGateway.Configuration.DatabaseSettings.CreateTableSql);
+        migrationBuilder.CreateTable(
+            name: "AppSettings",
+            columns: table => new
+            {
+                Key = table.Column<string>(maxLength: 450, nullable: false),
+                Value = table.Column<string>(nullable: true)
+            },
+            constraints: table => table.PrimaryKey("PK_AppSettings", x => x.Key));
     }
 
     /// <inheritdoc />

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HQ.MCPGateway.Constants;
+using HQ.MCPGateway.Middleware;
 using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,11 +14,18 @@ public sealed class McpController(
     IMcpToolRegistry toolRegistry,
     IMcpDispatcher dispatcher,
     SecurityUserService users,
+    GatewayErrorAuditor errorAuditor,
     ILogger<McpController> logger)
     : ControllerBase
 {
     // MCP calls may include very large tool arguments (for example base64 content).
     private const long McpRequestLimitBytes = long.MaxValue;
+
+    // Same ID the middleware stores and the audit log records, so callers can quote it.
+    private string CorrelationId =>
+        HttpContext.Items.TryGetValue(CorrelationIdMiddleware.ItemKey, out var id) && id is string s
+            ? s
+            : HttpContext.TraceIdentifier;
 
     [HttpPost]
     [RequestSizeLimit(McpRequestLimitBytes)]
@@ -53,11 +61,13 @@ public sealed class McpController(
         var principal = SecurityUserService.ResolveSubject(User);
         if (string.IsNullOrWhiteSpace(principal)) return Unauthorized("User subject is missing.");
 
-        var securityUser = await users.UpsertAsync(User, true, ct);
-        if (securityUser is null || !securityUser.IsActive)
-            return Unauthorized("User is not active in gateway security.");
         try
         {
+            // Inside the try so DB failures return a JSON-RPC error with a correlationId instead of HTTP 500.
+            var securityUser = await users.UpsertAsync(User, true, ct);
+            if (securityUser is null || !securityUser.IsActive)
+                return Unauthorized("User is not active in gateway security.");
+
             object result = method switch
             {
                 McpMethodNames.Initialize => new
@@ -74,7 +84,36 @@ public sealed class McpController(
         }
         catch (ArgumentException ex)
         {
-            return Ok(new { jsonrpc = "2.0", id = requestId, error = new { code = -32602, message = ex.Message } });
+            // Invalid argument: report the parameter name and message so the caller can correct the call.
+            await errorAuditor.RecordAsync(principal, method, "GATEWAY_INVALID_ARGUMENT", ex);
+            return Ok(new
+            {
+                jsonrpc = "2.0",
+                id = requestId,
+                error = new
+                {
+                    code = -32602,
+                    message = ex.Message,
+                    data = new { kind = "invalid_argument", parameter = ex.ParamName, correlationId = CorrelationId }
+                }
+            });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            // Permission denial: report which principal was denied and the reason.
+            logger.LogWarning(ex, "MCP {Method} denied for principal {Principal}", method, principal);
+            await errorAuditor.RecordAsync(principal, method, "GATEWAY_PERMISSION_DENIED", ex);
+            return Ok(new
+            {
+                jsonrpc = "2.0",
+                id = requestId,
+                error = new
+                {
+                    code = -32003,
+                    message = "Permission denied.",
+                    data = new { kind = "permission_denied", correlationId = CorrelationId }
+                }
+            });
         }
         catch (Microsoft.Identity.Web.MicrosoftIdentityWebChallengeUserException ex)
         {
@@ -89,9 +128,20 @@ public sealed class McpController(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "MCP {Method} failed for principal {Principal}", method, principal);
+            var correlationId = CorrelationId;
+            logger.LogError(ex, "MCP {Method} failed for principal {Principal} (correlation {CorrelationId})", method, principal, correlationId);
+            await errorAuditor.RecordAsync(principal, method, "GATEWAY_INTERNAL_ERROR", ex);
             return Ok(new
-                { jsonrpc = "2.0", id = requestId, error = new { code = -32603, message = "Tool operation failed" } });
+            {
+                jsonrpc = "2.0",
+                id = requestId,
+                error = new
+                {
+                    code = -32603,
+                    message = "Tool operation failed. Quote the correlationId when reporting this error.",
+                    data = new { kind = "internal_error", correlationId }
+                }
+            });
         }
     }
 }
