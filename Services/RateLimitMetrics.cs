@@ -24,6 +24,8 @@ public sealed class RateLimitMetrics
     /// <seealso cref="CountSince"/>
     public void RecordRejection()
     {
+        GatewayMetrics.RateLimitRejections.Add(1);
+
         var hour = ToHour(DateTimeOffset.UtcNow);
         _rejectionsByHour.AddOrUpdate(hour, 1, (_, count) => count + 1);
 

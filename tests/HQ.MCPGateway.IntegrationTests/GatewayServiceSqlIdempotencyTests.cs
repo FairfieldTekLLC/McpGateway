@@ -78,7 +78,7 @@ public sealed class GatewayServiceSqlIdempotencyTests
         await using var serviceDb = new GatewayDb(database.Options);
         var service = CreateService(serviceDb, () => downstreamCalls++);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAsync<GatewayPolicyException>(() =>
             service.ExecuteAsync(Principal, toolId, Empty(), CancellationToken.None, null, "inflight-key"));
 
         Assert.Equal(0, downstreamCalls);
@@ -224,31 +224,23 @@ public sealed class GatewayServiceSqlIdempotencyTests
 
         public static async Task<TestDatabase?> CreateAsync()
         {
-            var baseConnection = Environment.GetEnvironmentVariable(ConnectionStringVariable);
-            if (string.IsNullOrWhiteSpace(baseConnection)) return null;
-
-            var builder = new SqlConnectionStringBuilder(baseConnection)
-            {
-                InitialCatalog = $"HQ_GatewayIdempotency_{Guid.NewGuid():N}"
-            };
-            var connectionString = builder.ConnectionString;
+            var connectionString = Environment.GetEnvironmentVariable(ConnectionStringVariable);
+            if (string.IsNullOrWhiteSpace(connectionString)) return null;
 
             var options = new DbContextOptionsBuilder<GatewayDb>()
                 .UseSqlServer(connectionString)
                 .Options;
 
-            await using (var migrateDb = new GatewayDb(options))
+            // Uses the dedicated test database; clears audit rows (which hold idempotency keys) so each test starts clean.
+            await using (var db = new GatewayDb(options))
             {
-                await migrateDb.Database.MigrateAsync();
+                await db.Database.MigrateAsync();
+                await db.Audits.ExecuteDeleteAsync();
             }
 
             return new TestDatabase(connectionString, options);
         }
 
-        public async ValueTask DisposeAsync()
-        {
-            await using var db = new GatewayDb(Options);
-            await db.Database.EnsureDeletedAsync();
-        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

@@ -36,6 +36,25 @@ namespace HQ.MCPGateway.Migrations
                     b.ToTable("AppSettings");
                 });
 
+            modelBuilder.Entity("HQ.MCPGateway.Models.TokenLease", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("TokenLeases");
+                });
+
             modelBuilder.Entity("HQ.MCPGateway.Models.ExecutionAudit", b =>
                 {
                     b.Property<long>("Id")

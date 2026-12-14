@@ -49,6 +49,11 @@ public sealed class GatewayDb(
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
 
     /// <summary>
+    ///     Gets cross-replica leases that serialize client-credentials token requests.
+    /// </summary>
+    public DbSet<TokenLease> TokenLeases => Set<TokenLease>();
+
+    /// <summary>
     /// Configures table names, keys, indexes, length limits, and value conversions for all entities.
     /// </summary>
     /// <param name="builder">The model builder used to configure the entity mappings.</param>
@@ -61,6 +66,14 @@ public sealed class GatewayDb(
             entity.ToTable("AppSettings");
             entity.HasKey(x => x.Key);
             entity.Property(x => x.Key).HasMaxLength(450);
+        });
+
+        builder.Entity<TokenLease>(entity =>
+        {
+            entity.ToTable("TokenLeases");
+            entity.HasKey(x => x.Key);
+            entity.Property(x => x.Key).HasMaxLength(450);
+            entity.Property(x => x.OwnerId).HasMaxLength(64).IsRequired();
         });
 
         // Existing MCP gateway entities

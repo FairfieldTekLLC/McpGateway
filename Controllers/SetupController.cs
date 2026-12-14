@@ -66,27 +66,17 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
     {
         if (await GuardSetupAvailableAsync(ct) is { } blocked) return blocked;
 
-        // Only plain file names in the certificate data folder are allowed.
-        if (string.IsNullOrWhiteSpace(fileName) || fileName != Path.GetFileName(fileName)
-            || !fileName.EndsWith(".pfx", StringComparison.OrdinalIgnoreCase))
-            return NotFound();
-
-        var path = Path.Combine(AppDataPaths.Root, fileName);
-        if (!System.IO.File.Exists(path)) return NotFound();
-
         // Only the public certificate (.cer) is ever exported. The full PFX, including the
         // private key, is never sent to the browser. Entra ID needs only the public part.
-        try
+        var result = SetupCertificateExporter.Export(AppDataPaths.Root, fileName, password);
+        return result.Outcome switch
         {
-            using var certificate = X509CertificateLoader.LoadPkcs12FromFile(
-                path, password ?? string.Empty, X509KeyStorageFlags.EphemeralKeySet);
-            var cerName = Path.GetFileNameWithoutExtension(fileName) + ".cer";
-            return File(certificate.Export(X509ContentType.Cert), "application/pkix-cert", cerName);
-        }
-        catch (CryptographicException)
-        {
-            return BadRequest("The password is incorrect for this certificate.");
-        }
+            SetupCertificateExporter.Outcome.Exported =>
+                File(result.Content!, "application/pkix-cert", result.FileName!),
+            SetupCertificateExporter.Outcome.WrongPassword =>
+                BadRequest("The password is incorrect for this certificate."),
+            _ => NotFound()
+        };
     }
 
     [HttpPost("certificate/pfx")]

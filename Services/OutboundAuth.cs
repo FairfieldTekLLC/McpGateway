@@ -4,8 +4,11 @@ using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Text.Json;
 using HQ.MCPGateway.Constants;
+using HQ.MCPGateway.Data;
 using HQ.MCPGateway.Extensions;
 using HQ.MCPGateway.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Identity.Web;
 
@@ -89,6 +92,8 @@ public interface IOutboundAuth
 /// <param name="environment">Hosting environment; enables token diagnostics in development.</param>
 /// <param name="tokenCache">Cache for client-credentials tokens.</param>
 /// <param name="logger">Logger for diagnostics.</param>
+/// <param name="tokenLeaseDb">Optional database used for cross-replica <see cref="TokenLease"/> coordination. When null, only the in-process lock applies.</param>
+/// <param name="sharedTokenCache">Optional cache shared by all replicas so a token fetched by the lease holder is reused by others.</param>
 public sealed class OutboundAuth(
     ISecretResolver secrets,
     IHttpClientFactory factory,
@@ -96,8 +101,24 @@ public sealed class OutboundAuth(
     ITokenAcquisition tokenAcquisition,
     IWebHostEnvironment environment,
     IMemoryCache tokenCache,
-    ILogger<OutboundAuth> logger) : IOutboundAuth
+    ILogger<OutboundAuth> logger,
+    GatewayDb? tokenLeaseDb = null,
+    IDistributedCache? sharedTokenCache = null) : IOutboundAuth
 {
+    /// <summary>
+    /// How long a cross-replica token lease stays valid. A crashed holder blocks other replicas for at most this long.
+    /// </summary>
+    private static readonly TimeSpan TokenLeaseDuration = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Delay between attempts to acquire a contended cross-replica token lease.
+    /// </summary>
+    private static readonly TimeSpan TokenLeaseRetryDelay = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// Maximum time to wait for a contended cross-replica token lease before failing the request.
+    /// </summary>
+    private static readonly TimeSpan TokenLeaseWaitTimeout = TimeSpan.FromSeconds(20);
     /// <summary>
     /// Refresh client-credentials tokens this long before they expire.
     /// </summary>
@@ -111,7 +132,162 @@ public sealed class OutboundAuth(
     /// <summary>
     /// Per-key semaphores that prevent a token-endpoint stampede for the same client-credentials key.
     /// </summary>
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> ClientCredentialsLocks = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, KeyedGate> ClientCredentialsLocks = new(StringComparer.Ordinal);
+
+    private static readonly object ClientCredentialsLocksSync = new();
+
+    /// <summary>
+    /// Reference-counted per-key gate. The entry is removed when no caller holds or waits on it,
+    /// so the lock table stays bounded by the number of in-flight keys.
+    /// </summary>
+    private sealed class KeyedGate
+    {
+        public readonly SemaphoreSlim Semaphore = new(1, 1);
+        public int References;
+    }
+
+    /// <summary>
+    /// Acquires the per-key client-credentials gate. Dispose the returned lease to release it.
+    /// </summary>
+    private static async Task<IDisposable> AcquireClientCredentialsLockAsync(string key, CancellationToken ct)
+    {
+        KeyedGate gate;
+        lock (ClientCredentialsLocksSync)
+        {
+            if (!ClientCredentialsLocks.TryGetValue(key, out gate!))
+            {
+                gate = new KeyedGate();
+                ClientCredentialsLocks[key] = gate;
+            }
+
+            gate.References++;
+        }
+
+        try
+        {
+            await gate.Semaphore.WaitAsync(ct);
+        }
+        catch
+        {
+            ReleaseClientCredentialsLock(key, gate, held: false);
+            throw;
+        }
+
+        return new ClientCredentialsLease(key, gate);
+    }
+
+    private static void ReleaseClientCredentialsLock(string key, KeyedGate gate, bool held)
+    {
+        if (held)
+            gate.Semaphore.Release();
+
+        lock (ClientCredentialsLocksSync)
+        {
+            gate.References--;
+            if (gate.References == 0 && ClientCredentialsLocks.TryGetValue(key, out var current) && ReferenceEquals(current, gate))
+            {
+                ClientCredentialsLocks.Remove(key);
+                gate.Semaphore.Dispose();
+            }
+        }
+    }
+
+    private sealed class ClientCredentialsLease(string key, KeyedGate gate) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                ReleaseClientCredentialsLock(key, gate, held: true);
+        }
+    }
+
+    /// <summary>
+    /// Acquires a database-backed lease for a client-credentials key. Expired leases are taken over atomically.
+    /// </summary>
+    /// <returns>The owner ID that must be passed to <see cref="ReleaseTokenLeaseAsync"/>, or null when no database is configured.</returns>
+    /// <exception cref="TimeoutException">Thrown when the lease stays held beyond <see cref="TokenLeaseWaitTimeout"/>.</exception>
+    private async Task<string?> AcquireTokenLeaseAsync(string key, CancellationToken ct)
+    {
+        if (tokenLeaseDb is null)
+            return null;
+
+        var ownerId = Guid.NewGuid().ToString("N");
+        var deadline = DateTimeOffset.UtcNow + TokenLeaseWaitTimeout;
+        Exception? lastError = null;
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var now = DateTimeOffset.UtcNow;
+            var expiresAt = now + TokenLeaseDuration;
+
+            // Take over an existing lease only when it has expired. A single UPDATE is atomic on SQLite and SQL Server.
+            // Compare expiry in C#. Comparing DateTimeOffset text in SQL is provider-dependent and was unreliable on SQLite.
+            var existing = await tokenLeaseDb.TokenLeases
+                .AsNoTracking()
+                .Where(l => l.Key == key)
+                .Select(l => new { l.OwnerId, l.ExpiresAt })
+                .SingleOrDefaultAsync(ct);
+
+            if (existing is not null && existing.ExpiresAt > now)
+            {
+                // Held by another replica; wait and retry below.
+            }
+            else
+            {
+                if (existing is not null)
+                {
+                    // Compare-and-delete: removes the expired row only if its owner is unchanged.
+                    await tokenLeaseDb.TokenLeases
+                        .Where(l => l.Key == key && l.OwnerId == existing.OwnerId)
+                        .ExecuteDeleteAsync(ct);
+                }
+
+                var lease = new TokenLease { Key = key, OwnerId = ownerId, ExpiresAt = expiresAt };
+                tokenLeaseDb.TokenLeases.Add(lease);
+                try
+                {
+                    await tokenLeaseDb.SaveChangesAsync(ct);
+                    return ownerId;
+                }
+                catch (DbUpdateException ex)
+                {
+                    // A duplicate key means another replica inserted first. Detach and retry.
+                    tokenLeaseDb.Entry(lease).State = EntityState.Detached;
+                    lastError = ex;
+                }
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline)
+                throw new TimeoutException(
+                    "Timed out waiting for the cross-replica OAuth token lease.", lastError);
+
+            await Task.Delay(TokenLeaseRetryDelay, ct);
+        }
+    }
+
+    /// <summary>
+    /// Releases a database lease only when this caller still owns it. Failures are logged; the lease expires on its own.
+    /// </summary>
+    private async Task ReleaseTokenLeaseAsync(string key, string? ownerId)
+    {
+        if (tokenLeaseDb is null || ownerId is null)
+            return;
+
+        try
+        {
+            await tokenLeaseDb.TokenLeases
+                .Where(l => l.Key == key && l.OwnerId == ownerId)
+                .ExecuteDeleteAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to release OAuth token lease; it will expire automatically.");
+        }
+    }
 
     /// <inheritdoc />
     /// <exception cref="InvalidOperationException">Thrown for incomplete or insecure configuration.</exception>
@@ -153,12 +329,24 @@ public sealed class OutboundAuth(
 
                     if (!tokenCache.TryGetValue<string>(cacheKey, out var token))
                     {
-                        var gate = ClientCredentialsLocks.GetOrAdd(cacheKey, _ => new SemaphoreSlim(1, 1));
-                        await gate.WaitAsync(ct);
+                        var lease = await AcquireClientCredentialsLockAsync(cacheKey, ct);
+                        string? tokenLeaseOwner = null;
 
                         try
                         {
-                            if (!tokenCache.TryGetValue<string>(cacheKey, out token))
+                            tokenLeaseOwner = await AcquireTokenLeaseAsync(cacheKey, ct);
+
+                            if (!tokenCache.TryGetValue<string>(cacheKey, out token) && sharedTokenCache is not null)
+                            {
+                                var sharedToken = await sharedTokenCache.GetStringAsync(cacheKey, ct);
+                                if (sharedToken is not null)
+                                {
+                                    token = sharedToken;
+                                    tokenCache.Set(cacheKey, token, MinimumTokenCacheLifetime);
+                                }
+                            }
+
+                            if (token is null || !tokenCache.TryGetValue<string>(cacheKey, out _))
                             {
                                 using var client = factory.CreateClient("oauth");
                                 var credential = await Secret(server, ct);
@@ -193,11 +381,18 @@ public sealed class OutboundAuth(
                                     lifetime = MinimumTokenCacheLifetime;
 
                                 tokenCache.Set(cacheKey, token, lifetime);
+
+                                if (sharedTokenCache is not null)
+                                {
+                                    await sharedTokenCache.SetStringAsync(cacheKey, token,
+                                        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = lifetime }, ct);
+                                }
                             }
                         }
                         finally
                         {
-                            gate.Release();
+                            await ReleaseTokenLeaseAsync(cacheKey, tokenLeaseOwner);
+                            lease.Dispose();
                         }
                     }
 
