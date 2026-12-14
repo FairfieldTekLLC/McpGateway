@@ -154,12 +154,18 @@ public sealed class McpController(
         catch (Microsoft.Identity.Web.MicrosoftIdentityWebChallengeUserException ex)
         {
             // The user has no valid delegated token for the upstream server. Give an actionable message.
-            logger.LogWarning(ex, "MCP {Method} requires user sign-in for principal {Principal}", method, principal);
+            logger.LogWarning(ex, "MCP {Method} requires user sign-in for principal {Principal}, correlationId {CorrelationId}", method, principal, CorrelationId);
+            await errorAuditor.RecordAsync(principal, method, "GATEWAY_SIGN_IN_REQUIRED", ex);
             return Ok(new
             {
                 jsonrpc = "2.0",
                 id = requestId,
-                error = new { code = -32001, message = "Sign-in required for this upstream server. Sign in to the gateway again, then retry." }
+                error = new
+                {
+                    code = -32001,
+                    message = "Sign-in required for this upstream server. Sign in to the gateway again, then retry. If this repeats, contact an administrator and provide the correlationId.",
+                    data = new { kind = "sign_in_required", errorType = ex.GetType().Name, correlationId = CorrelationId }
+                }
             });
         }
         catch (GatewayPolicyException ex)

@@ -253,19 +253,47 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
             throw;
         }
 
-        audit.Success = true;
-        audit.EventCode = EventCompleted;
         audit.DurationMs = (long)Stopwatch.GetElapsedTime(callStarted).TotalMilliseconds;
         audit.ResponseBytes = RawSize(result);
         audit.UpstreamResponded = true;
+        audit.ContextJson = BuildDownstreamContext(result);
+
+        if (IsMcpToolError(result))
+        {
+            // MCP reports tool failures in-band as result.isError = true. The downstream answered, so the
+            // outcome is known, but the tool did not succeed. Release the idempotency key so the client
+            // can retry with corrected arguments.
+            audit.Success = false;
+            audit.EventCode = EventFailed;
+            audit.ErrorCode = "DOWNSTREAM_TOOL_ERROR";
+            audit.ErrorType = null;
+            audit.IdempotencyKey = null;
+            audit.ResultJson = null;
+            await SaveCompletionAsync();
+            return result;
+        }
+
+        audit.Success = true;
+        audit.EventCode = EventCompleted;
         audit.ErrorCode = null;
         audit.ErrorType = null;
-        audit.ContextJson = BuildDownstreamContext(result);
         if (key is not null)
             audit.ResultJson = result.GetRawText();
 
         await SaveCompletionAsync();
         return result;
+    }
+
+    /// <summary>
+    /// Returns true when an MCP <c>tools/call</c> result reports a tool failure via <c>isError: true</c>.
+    /// </summary>
+    /// <param name="result">The downstream JSON-RPC result object.</param>
+    /// <returns><c>true</c> if <c>result.isError</c> is the JSON value true; otherwise <c>false</c>.</returns>
+    internal static bool IsMcpToolError(JsonElement result)
+    {
+        return result.ValueKind == JsonValueKind.Object &&
+               result.TryGetProperty("isError", out var flag) &&
+               flag.ValueKind == JsonValueKind.True;
     }
 
     /// <summary>

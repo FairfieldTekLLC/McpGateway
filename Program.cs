@@ -144,9 +144,12 @@ builder.Services.AddGatewayOAuthRateLimiting();
 var databaseProvider = builder.Configuration.GetDatabaseProvider();
 builder.Services.AddDbContext<GatewayDb>(options =>
 {
+    var gatewayConnectionString = builder.Configuration.GetConnectionString("Gateway")!;
     options.UseDatabaseProvider(
         databaseProvider,
-        builder.Configuration.GetConnectionString("Gateway")!);
+        databaseProvider == DatabaseProvider.SqlServer
+            ? HQ.MCPGateway.Data.SqlConnectionPooling.WithDefaults(gatewayConnectionString)
+            : gatewayConnectionString);
 
     options.UseOpenIddict();
 });
@@ -212,6 +215,7 @@ builder.Services.AddHealthChecks()
     .AddCheck<HQ.MCPGateway.Health.DownstreamServersHealthCheck>(
         "downstream-servers",
         tags: ["ready"]);
+builder.Services.AddScoped<HQ.MCPGateway.Health.UpstreamReachabilityReport>();
 var app = builder.Build();
 
 app.Logger.LogInformation(
@@ -238,6 +242,12 @@ app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthC
 app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready")
+}).AllowAnonymous();
+// /health: anonymous per-upstream report. Returns 200 when all upstreams are reachable or auth-challenged, 503 otherwise.
+app.MapGet("/health", async (HQ.MCPGateway.Health.UpstreamReachabilityReport report, CancellationToken ct) =>
+{
+    var result = await report.BuildAsync(ct);
+    return Results.Json(result, statusCode: result.Status == "ok" ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
 }).AllowAnonymous();
 app.MapControllers();
 app.MapHub<DashboardHub>("/hubs/dashboard");

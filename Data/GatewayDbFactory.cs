@@ -43,7 +43,11 @@ public sealed class GatewayDbFactory
                 "Gateway connection string missing.");
 
         var options = new DbContextOptionsBuilder<GatewayDb>()
-            .UseDatabaseProvider(configuration.GetDatabaseProvider(), connectionString)
+            .UseDatabaseProvider(
+                configuration.GetDatabaseProvider(),
+                configuration.GetDatabaseProvider() == DatabaseProvider.SqlServer
+                    ? SqlConnectionPooling.WithDefaults(connectionString)
+                    : connectionString)
             .UseOpenIddict()
             .Options;
 
