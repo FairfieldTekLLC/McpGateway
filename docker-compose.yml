@@ -1,0 +1,14 @@
+services:
+  mcpgateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: hq-mcpgateway:latest
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+    volumes:
+      - mcpgateway-data:/app/data
+volumes:
+  mcpgateway-data:
