@@ -31,7 +31,7 @@
 	</ItemGroup>
 	<ItemGroup>
 	  <Content Update="appsettings.json">
-	    <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </Content>
 	</ItemGroup>
 	<ItemGroup>

@@ -8,7 +8,7 @@
         });
     }
 
-    var themeSelect
+    var themeSelect = document.getElementById('theme');
     if (themeSelect) {
         themeSelect.addEventListener('change', function () {
             var value = themeSelect.value === 'dark' ? 'dark' : 'light';

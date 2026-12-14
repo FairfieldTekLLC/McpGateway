@@ -160,7 +160,9 @@ html[data-theme='dark'] .taskbar-link.is-active {
 .status-message { background: #ecfdf3; border: 1px solid #a7f3d0; color: #065f46; padding: .7rem .9rem; border-radius: .4rem; margin: .8rem 0 1rem; }
 .servers-table { border: 1px solid #e5e7eb; border-radius: .5rem; overflow: visible; }
 .servers-table table { margin: 0; }
-.servers-table th { background: #f8fafc; font-weight: 700; }
+.servers-table th { background: #f8fafc; color: #111827; font-weight: 700; }
+html[data-theme='dark'] .servers-table { border-color: #374151; }
+html[data-theme='dark'] .servers-table th { background: #1f2937; color: #f9fafb; }
 .endpoint { word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: .9rem; }
 .pill { display: inline-block; border-radius: 999px; padding: .2rem .55rem; font-size: .8rem; font-weight: 700; }
 .status-enabled { background: #dcfce7; color: #166534; }

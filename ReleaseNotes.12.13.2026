@@ -78,6 +78,23 @@ Notes:
   - Requires an app restart so the updated layout is loaded.
 
 
+5. Dark mode fixes
+------------------
+  - wwwroot/css/style.css: the servers table header used a hardcoded light background and
+    inherited light text in dark mode, so the header text was invisible. Added explicit
+    colors for both themes, plus a dark table border.
+  - wwwroot/js/app.js: the theme dropdown handler was broken (themeSelect was never assigned
+    from document.getElementById('theme')), so switching themes did nothing. Fixed. Earlier
+    edits briefly left syntax errors in this file; it now passes node --check.
+
+6. Docker support
+-----------------
+  - New: Dockerfile (multi-stage .NET 10 build, non-root, port 8080), .dockerignore,
+    docker-compose.yml, docker-run.ps1 and Docker.MD (Windows and Linux install steps).
+  - Note: the .pfx certificates are copied into the image at build time. For production,
+    mount them as volumes or secrets instead.
+
+
 Files changed
 -------------
   Modified:
@@ -91,6 +108,11 @@ Files changed
 	wwwroot/js/app.js
 	tests/HQ.MCPGateway.IntegrationTests/OutboundAuthEntraRoutingTests.cs
   Added:
+	Dockerfile
+	.dockerignore
+	docker-compose.yml
+	docker-run.ps1
+	Docker.MD
 	Health/DownstreamServersHealthCheck.cs
 	Services/GatewayErrorAuditor.cs
 	tests/HQ.MCPGateway.IntegrationTests/McpControllerFailureTests.cs
