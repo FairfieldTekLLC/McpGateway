@@ -10,6 +10,9 @@ namespace HQ.MCPGateway.Setup;
 /// </summary>
 public static class SetupValidator
 {
+    /// <summary>
+    /// Configuration keys whose values must be absolute http or https URLs when provided.
+    /// </summary>
     private static readonly string[] UrlKeys =
     [
         "AzureAd:Instance",
@@ -22,6 +25,16 @@ public static class SetupValidator
     /// <summary>
     /// Returns a map of setting key to problem description. An empty map means the settings are valid.
     /// </summary>
+    /// <param name="getValue">Returns the current value for a configuration key, or <see langword="null"/> when unset.</param>
+    /// <param name="contentRoot">The application content root. Reserved for path-relative validation.</param>
+    /// <param name="checkDatabase">When <see langword="true"/>, attempts a live connection to the configured database.</param>
+    /// <param name="ct">A token used to cancel database connectivity checks.</param>
+    /// <returns>A read-only dictionary mapping each invalid setting key to a message. The dictionary is empty when all checks pass.</returns>
+    /// <exception cref="OperationCanceledException">Thrown when <paramref name="ct"/> is canceled during a database check.</exception>
+    /// <remarks>
+    /// Checks run in order: required settings (<see cref="SetupWizard.GetMissingSettings"/>), URL formats, callback path, database provider, SQL Server connection string syntax, OAuth and Entra certificates (via <see cref="OAuthCertificateLoader"/>), and optionally database connectivity.
+    /// Connectivity failures are recorded against <c>ConnectionStrings:Gateway</c> rather than thrown.
+    /// </remarks>
     public static async Task<IReadOnlyDictionary<string, string>> GetProblemsAsync(
         Func<string, string?> getValue,
         string contentRoot,
@@ -157,6 +170,11 @@ public static class SetupValidator
         return problems;
     }
 
+    /// <summary>
+    /// Parses a database provider name, ignoring case.
+    /// </summary>
+    /// <param name="value">The provider name, such as <c>SqlServer</c> or <c>Sqlite</c>.</param>
+    /// <returns>The matching <see cref="DatabaseProvider"/>, or <see langword="null"/> when the value is empty or unsupported.</returns>
     private static DatabaseProvider? ParseProvider(string? value) =>
         Enum.TryParse<DatabaseProvider>(value, ignoreCase: true, out var provider) ? provider : null;
 }

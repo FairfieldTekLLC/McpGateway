@@ -1,5 +1,9 @@
 namespace HQ.MCPGateway.Models;
 
+/// <summary>
+/// Payload pushed to the dashboard client to refresh live metrics, server health, and activity.
+/// </summary>
+/// <seealso cref="HomeDashboardViewModel"/>
 public sealed class HomeDashboardUpdateDto
 {
     public int ActiveMcpConnections { get; set; }

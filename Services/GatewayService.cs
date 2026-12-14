@@ -9,20 +9,56 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Core gateway logic for MCP tools: discovery and refresh of downstream tool catalogs, access-controlled search and
+/// schema lookup, and audited, idempotent tool execution through <see cref="McpClient"/>.
+/// </summary>
+/// <param name="db">The gateway database context for tools, grants, and audit rows.</param>
+/// <param name="client">The client used to call downstream MCP servers.</param>
+/// <seealso cref="McpDispatcher"/>
+/// <seealso cref="ExecutionAudit"/>
 public sealed class GatewayService(GatewayDb db, McpClient client)
 {
+    /// <summary>Audit event code for a tool call that has started (write-ahead intent row).</summary>
     private const string EventStarted = "TOOLS_CALL_STARTED";
+
+    /// <summary>Audit event code for a tool call that completed successfully.</summary>
     private const string EventCompleted = "TOOLS_CALL_COMPLETED";
+
+    /// <summary>Audit event code for a tool call that failed definitively and whose idempotency key was released.</summary>
     private const string EventFailed = "TOOLS_CALL_FAILED";
+
+    /// <summary>Audit event code for a tool call whose downstream outcome is unknown.</summary>
     private const string EventInDoubt = "TOOLS_CALL_IN_DOUBT";
+
+    /// <summary>Audit event code for a call rejected by access control.</summary>
+    /// <seealso cref="RecordDeniedAsync"/>
     public const string EventDenied = "TOOLS_CALL_DENIED";
+
+    /// <summary>Error code returned when the caller is not granted the tool or the tool is unavailable.</summary>
     public const string ErrorAccessDenied = "ACCESS_DENIED";
 
-    // A started row older than this is no longer in flight: its outcome is unknown.
+    /// <summary>
+    /// A started row older than this is no longer in flight: its outcome is unknown.
+    /// </summary>
     private static readonly TimeSpan InFlightWindow = TimeSpan.FromMinutes(5);
+
+    /// <summary>Timeout applied to each attempt to persist the final audit state.</summary>
     private static readonly TimeSpan CompletionWriteTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Maximum number of attempts to persist the final audit state.</summary>
     private const int CompletionWriteAttempts = 3;
 
+    /// <summary>
+    /// Reloads the tool catalog of an enabled downstream server via <c>tools/list</c>. New tools are added, existing
+    /// tools are updated, and tools no longer reported are disabled (their grants are kept).
+    /// </summary>
+    /// <param name="serverId">The identifier of the enabled MCP server to refresh.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <param name="user">The caller's claims principal, forwarded for outbound authentication.</param>
+    /// <returns>The number of tools reported by the downstream server.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when no enabled server matches <paramref name="serverId"/>.</exception>
+    /// <seealso cref="McpClient.CallAsync"/>
     public async Task<int> RefreshAsync(int serverId, CancellationToken ct, ClaimsPrincipal? user = null)
     {
         var server = await db.Servers.Include(s => s.Tools).SingleAsync(s => s.Id == serverId && s.Enabled, ct);
@@ -51,6 +87,17 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         return seen.Count;
     }
 
+    /// <summary>
+    /// Searches the tools the principal is allowed to use. Matching words in tool names score higher than matches in
+    /// server names or descriptions. With no keyword hit, the full allowed list is returned.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <param name="query">Space-separated search terms; at most eight are used.</param>
+    /// <param name="offset">The zero-based page offset. Negative values are treated as zero.</param>
+    /// <param name="limit">The page size. Zero or less defaults to 100; values above 200 are capped at 200.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <returns>An anonymous object with <c>total</c>, <c>offset</c>, <c>returned</c>, <c>hasMore</c>, and <c>tools</c> members.</returns>
+    /// <seealso cref="SchemaAsync"/>
     public async Task<object> SearchAsync(string principal, string query, int offset, int limit, CancellationToken ct)
     {
         var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(8)
@@ -78,6 +125,15 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         };
     }
 
+    /// <summary>
+    /// Returns the input schema and metadata of a tool the principal is allowed to use.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <param name="toolId">The identifier of the tool.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <returns>An anonymous object with the tool id, server name, name, description, and parsed input schema.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the tool is missing or not allowed for the principal.</exception>
+    /// <seealso cref="SearchAsync"/>
     public async Task<object> SchemaAsync(string principal, int toolId, CancellationToken ct)
     {
         var t = await Allowed(principal).Include(x => x.Server).SingleAsync(x => x.Id == toolId, ct);
@@ -88,6 +144,21 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         };
     }
 
+    /// <summary>
+    /// Executes a downstream tool call for the principal with write-ahead auditing and optional idempotency.
+    /// A held idempotency key is replayed (completed) or rejected (in flight or in doubt) and the side effect is never
+    /// re-run.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <param name="toolId">The identifier of the tool to execute.</param>
+    /// <param name="args">The JSON arguments forwarded to the tool.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <param name="user">The caller's claims principal, forwarded for outbound authentication.</param>
+    /// <param name="idempotencyKey">Optional client-supplied key that makes the call safe to retry.</param>
+    /// <returns>The JSON result returned by the downstream server, or a replayed result for a completed key.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when access is denied, or when the idempotency key is in flight or in doubt.</exception>
+    /// <seealso cref="RecordDeniedAsync"/>
+    /// <seealso cref="ReplayOrReject"/>
     public async Task<JsonElement> ExecuteAsync(string principal, int toolId, JsonElement args, CancellationToken ct,
         ClaimsPrincipal? user = null, string? idempotencyKey = null)
     {
@@ -197,13 +268,26 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         return result;
     }
 
-    // Records a correlationId reported by the downstream server inside its result, so that id is also searchable.
+    /// <summary>
+    /// Extracts a downstream correlation id from a tool result so it can be searched in the audit log.
+    /// </summary>
+    /// <param name="result">The downstream JSON result.</param>
+    /// <returns>A JSON object containing <c>downstreamCorrelationId</c>, or <c>null</c> when none is found.</returns>
+    /// <seealso cref="FindCorrelationId"/>
     private static string? BuildDownstreamContext(JsonElement result)
     {
         var id = FindCorrelationId(result, 0);
         return id is null ? null : JsonSerializer.Serialize(new { downstreamCorrelationId = id });
     }
 
+    /// <summary>
+    /// Recursively searches a JSON value for a <c>correlationId</c> string property, including JSON payloads embedded
+    /// as text content blocks.
+    /// </summary>
+    /// <param name="element">The JSON value to search.</param>
+    /// <param name="depth">The current nesting depth; the search stops beyond six levels.</param>
+    /// <returns>The first valid correlation id (1 to 128 characters), or <c>null</c>.</returns>
+    /// <seealso cref="BuildDownstreamContext"/>
     private static string? FindCorrelationId(JsonElement element, int depth)
     {
         if (depth > 6) return null;
@@ -252,6 +336,14 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         }
     }
 
+    /// <summary>
+    /// Finds the most recent audit row for a principal, tool, and idempotency key.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <param name="toolId">The tool identifier.</param>
+    /// <param name="key">The idempotency key.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <returns>The matching <see cref="ExecutionAudit"/>, or <c>null</c> when none exists.</returns>
     private Task<ExecutionAudit?> FindKeyedAuditAsync(string principal, int toolId, string key, CancellationToken ct)
     {
         return db.Audits
@@ -261,6 +353,13 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
             .FirstOrDefaultAsync(ct);
     }
 
+    /// <summary>
+    /// Replays the stored result of a completed call, or throws for a call that is still in flight or whose outcome is unknown.
+    /// </summary>
+    /// <param name="prior">The earlier audit row that holds the idempotency key.</param>
+    /// <returns>A clone of the stored JSON result when the earlier call completed.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the earlier call is in flight or its outcome is unknown.</exception>
+    /// <seealso cref="ExecuteAsync"/>
     private static JsonElement ReplayOrReject(ExecutionAudit prior)
     {
         if (prior is { Success: true, ResultJson: not null })
@@ -280,7 +379,13 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
             : "A request with the same idempotency key is already in progress.");
     }
 
-    // True when the downstream server did not run the tool: it was unreachable or it explicitly rejected the call.
+    /// <summary>
+    /// Determines whether the downstream server definitively did not run the tool: it was unreachable, or it
+    /// explicitly rejected the call.
+    /// </summary>
+    /// <param name="ex">The exception raised by the downstream call.</param>
+    /// <returns><c>true</c> for a definitive failure; <c>false</c> when the outcome is unknown.</returns>
+    /// <seealso cref="ExecuteAsync"/>
     private static bool IsDefinitiveFailure(Exception ex)
     {
         return ex switch
@@ -298,8 +403,13 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         };
     }
 
-    // Persists the final audit state independently of the caller's token, with a bounded timeout and retry.
-    // Never throws: the downstream outcome must reach the caller even when audit persistence is unavailable.
+    /// <summary>
+    /// Persists the final audit state independently of the caller's token, with a bounded timeout and retry.
+    /// Never throws, so the downstream outcome still reaches the caller when audit persistence is unavailable.
+    /// </summary>
+    /// <returns>A task that completes when the write succeeds or all attempts are exhausted.</returns>
+    /// <seealso cref="CompletionWriteAttempts"/>
+    /// <seealso cref="CompletionWriteTimeout"/>
     private async Task SaveCompletionAsync()
     {
         for (var attempt = 1; attempt <= CompletionWriteAttempts; attempt++)
@@ -319,7 +429,15 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         }
     }
 
-    // Best effort: a failed denial audit must not replace the access-denied error returned to the caller.
+    /// <summary>
+    /// Records an access-denied audit row. This is best effort: a failed write must not replace the access-denied error
+    /// returned to the caller.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <param name="toolId">The identifier of the denied tool.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <seealso cref="EventDenied"/>
+    /// <seealso cref="ErrorAccessDenied"/>
     private async Task RecordDeniedAsync(string principal, int toolId, CancellationToken ct)
     {
         var denied = new ExecutionAudit
@@ -342,7 +460,11 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         }
     }
 
-    // True when the upstream server answered, even with an explicit rejection (JSON-RPC error or non-5xx status).
+    /// <summary>
+    /// Determines whether the upstream server answered, even with an explicit rejection (JSON-RPC error or a non-5xx status).
+    /// </summary>
+    /// <param name="ex">The exception raised by the downstream call.</param>
+    /// <returns><c>true</c> when the upstream server responded; otherwise <c>false</c>.</returns>
     private static bool UpstreamResponded(Exception ex)
     {
         return ex switch
@@ -353,12 +475,24 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         };
     }
 
-    // Size of the JSON value in UTF-8 bytes, read without allocating a string.
+    /// <summary>
+    /// Calculates the size of a JSON value in UTF-8 bytes without allocating a string.
+    /// </summary>
+    /// <param name="element">The JSON value to measure.</param>
+    /// <returns>The UTF-8 byte length, or <c>0</c> for an undefined value.</returns>
     private static long RawSize(JsonElement element)
     {
         return element.ValueKind == JsonValueKind.Undefined ? 0 : JsonMarshal.GetRawUtf8Value(element).Length;
     }
 
+    /// <summary>
+    /// Builds a query of the tools the principal may use: enabled tools on enabled servers with an explicit allow grant.
+    /// </summary>
+    /// <param name="principal">The subject identifier of the caller.</param>
+    /// <returns>A queryable of permitted <see cref="McpTool"/> entities.</returns>
+    /// <seealso cref="SearchAsync"/>
+    /// <seealso cref="SchemaAsync"/>
+    /// <seealso cref="ExecuteAsync"/>
     private IQueryable<McpTool> Allowed(string principal)
     {
         return db.Tools.Where(t =>

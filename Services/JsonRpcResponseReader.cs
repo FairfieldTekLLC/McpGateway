@@ -2,11 +2,30 @@ using System.Text.Json;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Parses downstream MCP HTTP responses (JSON or Server-Sent Events) into JSON-RPC envelopes
+/// and extracts their <c>result</c> payloads.
+/// </summary>
+/// <remarks>
+/// Response bodies are capped at <see cref="MaxResponseBytes"/> through <see cref="BoundedReadStream"/>.
+/// Implements <see cref="IJsonRpcResponseReader"/>.
+/// </remarks>
 public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
 {
-    // Upper bound on downstream response bodies (4 MB). Prevents unbounded allocations.
+    /// <summary>
+    /// Upper bound on downstream response bodies (4 MB). Prevents unbounded allocations.
+    /// </summary>
     private const long MaxResponseBytes = 4 * 1024 * 1024;
 
+    /// <summary>
+    /// Reads an HTTP response and returns its JSON-RPC envelope.
+    /// Supports <c>application/json</c> and <c>text/event-stream</c> content types.
+    /// </summary>
+    /// <param name="response">The downstream HTTP response.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The cloned JSON-RPC envelope root element.</returns>
+    /// <exception cref="NotSupportedException">Thrown when the content type is neither JSON nor SSE. The message includes a body preview.</exception>
+    /// <seealso cref="ParseSseResponseAsync"/>
     public async Task<JsonElement> ParseEnvelopeAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var contentType = response.Content.Headers.ContentType?.MediaType;
@@ -39,6 +58,12 @@ public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
             $"Body: {bodyPreview}");
     }
 
+    /// <summary>
+    /// Returns the <c>result</c> property of a JSON-RPC envelope.
+    /// </summary>
+    /// <param name="envelope">The JSON-RPC envelope.</param>
+    /// <returns>A cloned copy of the <c>result</c> element.</returns>
+    /// <exception cref="McpDownstreamErrorException">Thrown when the envelope contains an <c>error</c> property.</exception>
     public JsonElement ExtractResult(JsonElement envelope)
     {
         if (envelope.TryGetProperty("error", out var error))
@@ -47,6 +72,13 @@ public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
         return envelope.GetProperty("result").Clone();
     }
 
+    /// <summary>
+    /// Reads SSE <c>data:</c> lines until a complete JSON-RPC message containing <c>result</c> or <c>error</c> is found.
+    /// </summary>
+    /// <param name="reader">The text reader over the SSE stream.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The cloned JSON-RPC message.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when no JSON-RPC result is found.</exception>
     private static async Task<JsonElement> ParseSseResponseAsync(StreamReader reader, CancellationToken ct)
     {
         var data = new List<string>();
@@ -89,6 +121,8 @@ public sealed class JsonRpcResponseReader : IJsonRpcResponseReader
 }
 
 /// <summary>
-///     The downstream MCP server answered with an explicit JSON-RPC error.
+/// Thrown when the downstream MCP server answers with an explicit JSON-RPC error.
 /// </summary>
+/// <param name="message">The error message.</param>
+/// <seealso cref="JsonRpcResponseReader.ExtractResult"/>
 public sealed class McpDownstreamErrorException(string message) : InvalidOperationException(message);

@@ -5,14 +5,28 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace HQ.MCPGateway.Health;
 
 /// <summary>
-///     Verifies that every enabled downstream MCP server accepts connections. Any HTTP response
-///     (including 401 from the auth gate) proves the endpoint is alive. Failures report Degraded,
-///     so one dead server does not take the whole gateway out of rotation.
+/// Verifies that every enabled downstream MCP server accepts connections. Any HTTP response
+/// (including 401 from the auth gate) proves the endpoint is alive. Failures report Degraded,
+/// so one dead server does not take the whole gateway out of rotation.
 /// </summary>
+/// <remarks>
+/// Each endpoint is probed with an HTTP HEAD request limited by <see cref="ProbeTimeout"/>. Probes run in parallel.
+/// </remarks>
+/// <param name="db">The gateway database context used to read enabled <c>McpServer</c> rows.</param>
+/// <param name="httpClientFactory">The factory that creates clients for probing downstream endpoints.</param>
 public sealed class DownstreamServersHealthCheck(GatewayDb db, IHttpClientFactory httpClientFactory) : IHealthCheck
 {
+    /// <summary>
+    /// Maximum time allowed for a single downstream probe before it is reported as timed out.
+    /// </summary>
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>
+    /// Loads the enabled servers and probes each one, aggregating the results.
+    /// </summary>
+    /// <param name="context">The health check context supplied by the health check service.</param>
+    /// <param name="cancellationToken">A token that cancels the database read and all probes.</param>
+    /// <returns>Healthy when all probes succeed or none are enabled; Degraded when any probe fails; Unhealthy when the server list cannot be read.</returns>
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default)
@@ -48,6 +62,13 @@ public sealed class DownstreamServersHealthCheck(GatewayDb db, IHttpClientFactor
                 data: data);
     }
 
+    /// <summary>
+    /// Sends a single HEAD request to a downstream endpoint with a timeout.
+    /// </summary>
+    /// <param name="name">The display name of the server, used as the result key.</param>
+    /// <param name="endpoint">The URL to probe.</param>
+    /// <param name="ct">The outer cancellation token from the health check.</param>
+    /// <returns>A tuple with a null error when the server responded, or a short error label such as "timed out" or the exception type name.</returns>
     private async Task<(string Name, string? Error)> ProbeAsync(string name, string endpoint, CancellationToken ct)
     {
         try

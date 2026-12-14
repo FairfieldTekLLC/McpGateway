@@ -3,6 +3,12 @@ using HQ.MCPGateway.Constants;
 
 namespace HQ.MCPGateway.Models;
 
+/// <summary>
+/// An upstream MCP server registered with the gateway. Each server exposes zero or more <see cref="McpTool"/> entries and is protected by the authentication mode in <see cref="Authentication"/>.
+/// </summary>
+/// <remarks>
+/// Persisted by <c>GatewayDb</c>. Discovery and dispatch are handled by <c>GatewayService</c>; credentials are resolved from environment variables named by <see cref="CredentialSecretName"/>.
+/// </remarks>
 public class McpServer
 {
     /// <summary>
@@ -70,15 +76,30 @@ public class McpServer
     public List<McpTool> Tools { get; set; } = [];
 }
 
+/// <summary>
+/// Lists the upstream authentication modes supported for an <see cref="McpServer"/>.
+/// </summary>
 public enum AuthenticationKind
 {
+    /// <summary>No credentials are sent upstream.</summary>
     None,
+
+    /// <summary>An API key is sent in the header named by <see cref="McpServer.HeaderName"/>.</summary>
     ApiKey,
+
+    /// <summary>A static bearer token is sent in the Authorization header.</summary>
     BearerToken,
+
+    /// <summary>An OAuth client-credentials token is requested from <see cref="McpServer.TokenEndpoint"/>.</summary>
     OAuthClientCredentials,
+
+    /// <summary>The caller's Entra token is exchanged on behalf of the user (On-Behalf-Of flow).</summary>
     EntraObo = 5
 }
 
+/// <summary>
+/// A tool published by an <see cref="McpServer"/>. Access is controlled per principal through <see cref="ToolGrant"/> entries.
+/// </summary>
 public class McpTool
 {
     /// <summary>
@@ -118,6 +139,9 @@ public class McpTool
     public bool Enabled { get; set; } = true;
 }
 
+/// <summary>
+/// Grants or denies one Entra principal access to one <see cref="McpTool"/>.
+/// </summary>
 public class ToolGrant
 {
     /// <summary>
@@ -141,6 +165,9 @@ public class ToolGrant
     public bool Allowed { get; set; }
 }
 
+/// <summary>
+/// An audit record for a gateway action, such as a tool execution or a gateway error. Written by <c>GatewayService</c> and <see cref="Services.GatewayErrorAuditor"/>.
+/// </summary>
 public class ExecutionAudit
 {
     /// <summary>

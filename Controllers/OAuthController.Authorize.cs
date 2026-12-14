@@ -18,6 +18,20 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 public sealed partial class OAuthController
 {
+    /// <summary>
+    /// Handles the OAuth authorization endpoint for the authorization-code flow.
+    /// </summary>
+    /// <returns>
+    /// A consent view, a redirect to Entra sign-in, or an OAuth error result. When consent is already
+    /// granted, the OpenIddict request is allowed to continue.
+    /// </returns>
+    /// <remarks>
+    /// Explicit-consent clients require a stored approval (see <see cref="Consent"/>) that is valid for
+    /// <see cref="ConsentGrantLifetime"/>. Unauthenticated users are challenged with OpenID Connect and
+    /// returned to this endpoint afterward.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Thrown when the OpenIddict authorization request is unavailable.</exception>
+    /// <seealso cref="OAuthController"/>
     [HttpGet("~" + EndpointPaths.OAuthAuthorize)]
     [HttpPost("~" + EndpointPaths.OAuthAuthorize)]
     [EnableRateLimiting("OAuthAuthorize")]

@@ -3,6 +3,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Data;
 
+/// <summary>
+/// The Entity Framework Core database context for the gateway. It stores servers, tools, grants,
+/// audits, security users, consent decisions, application settings, and OpenIddict entities.
+/// </summary>
+/// <param name="options">The context options, including the provider and connection string.</param>
 public sealed class GatewayDb(
     DbContextOptions<GatewayDb> options
 ) : DbContext(options)
@@ -43,6 +48,10 @@ public sealed class GatewayDb(
     /// </summary>
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
 
+    /// <summary>
+    /// Configures table names, keys, indexes, length limits, and value conversions for all entities.
+    /// </summary>
+    /// <param name="builder">The model builder used to configure the entity mappings.</param>
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -90,7 +99,7 @@ public sealed class GatewayDb(
             entity.HasIndex(x => x.OccurredAt);
             entity.HasIndex(x => x.CorrelationId);
 
-            // SQLite cannot translate
+            // SQLite cannot translate DateTimeOffset ordering, so it stores UTC DateTime values.
             // SQL Server keeps its native datetimeoffset column, which is what the migrations created.
             if (Database.IsSqlite())
             {

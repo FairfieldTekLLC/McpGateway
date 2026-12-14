@@ -2,8 +2,17 @@ using HQ.MCPGateway.Contracts;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Static implementation of <see cref="IMcpToolRegistry"/> that publishes the four gateway meta-tools:
+/// <c>search_tools</c>, <c>get_tool_schema</c>, <c>execute_tool</c>, and <c>get_log_entry</c>.
+/// </summary>
+/// <seealso cref="McpDispatcher"/>
+/// <seealso cref="McpToolDefinition"/>
 public sealed class McpToolRegistry : IMcpToolRegistry
 {
+    /// <summary>
+    /// The immutable catalog of gateway meta-tool definitions and their input schemas.
+    /// </summary>
     private static readonly McpToolDefinition[] Tools =
     {
         new(
@@ -52,5 +61,9 @@ public sealed class McpToolRegistry : IMcpToolRegistry
                 Array.Empty<string>()))
     };
 
+    /// <summary>
+    /// Returns the gateway meta-tool definitions.
+    /// </summary>
+    /// <returns>The read-only tool catalog.</returns>
     public IReadOnlyList<McpToolDefinition> GetTools() => Tools;
 }

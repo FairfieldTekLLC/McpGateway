@@ -5,11 +5,18 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace HQ.MCPGateway.Data;
 
 /// <summary>
-///     SQLite schemas are created with EnsureCreated, which never alters an existing database.
-///     This adds columns introduced after a database was first created.
+/// Adds audit metric columns that were introduced after a SQLite database was first created.
 /// </summary>
+/// <remarks>
+/// SQLite schemas are created with EnsureCreated, which never alters an existing database.
+/// This upgrader inspects the <c>Audits</c> table with <c>PRAGMA table_info</c> and adds any missing
+/// nullable columns listed in <see cref="AuditMetricColumns"/>. Existing rows are left untouched.
+/// </remarks>
 public static class SqliteSchemaUpgrader
 {
+    /// <summary>
+    /// The columns (name and SQLite type) added to <c>Audits</c> when they are missing.
+    /// </summary>
     private static readonly (string Name, string Type)[] AuditMetricColumns =
     [
         ("DurationMs", "INTEGER"),
@@ -19,6 +26,16 @@ public static class SqliteSchemaUpgrader
         ("CorrelationId", "TEXT")
     ];
 
+    /// <summary>
+    /// Ensures every column in <see cref="AuditMetricColumns"/> exists on the <c>Audits</c> table.
+    /// </summary>
+    /// <remarks>
+    /// Opens the connection only if it was closed, reuses the current transaction when one exists,
+    /// and closes the connection again in the finally block only if this method opened it.
+    /// </remarks>
+    /// <param name="db">The gateway database context whose connection is inspected and altered.</param>
+    /// <param name="ct">A token used to cancel the schema inspection and any ALTER statements.</param>
+    /// <returns>A task that completes when all missing columns have been added.</returns>
     public static async Task EnsureAuditMetricColumnsAsync(GatewayDb db, CancellationToken ct = default)
     {
         var connection = db.Database.GetDbConnection();

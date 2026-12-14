@@ -12,6 +12,8 @@ public sealed record SetupOption(string Value, string Label);
 public static class SetupCertificates
 {
     /// <summary>Lists .pfx files in the gateway data folder as file choices.</summary>
+    /// <param name="contentRoot">The folder to search. Only top-level files are included.</param>
+    /// <returns>Choices sorted case-insensitively by file name. The list is empty when no .pfx files exist.</returns>
     public static List<SetupOption> ListPfxFiles(string contentRoot)
     {
         return Directory.EnumerateFiles(contentRoot, "*.pfx", SearchOption.TopDirectoryOnly)
@@ -25,6 +27,16 @@ public static class SetupCertificates
     /// <summary>
     /// Creates a self-signed certificate, saves it as a .pfx in the gateway data folder, and returns the file name.
     /// </summary>
+    /// <param name="contentRoot">The folder where the .pfx file is written.</param>
+    /// <param name="subjectName">The common name for the certificate. Non-alphanumeric characters are removed from the file name only.</param>
+    /// <param name="password">The password that protects the exported PFX.</param>
+    /// <param name="expiresOn">The last day the certificate is valid. Must be at least one day after the current date.</param>
+    /// <returns>The file name of the created .pfx, including a UTC timestamp suffix.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="expiresOn"/> is less than one day in the future.</exception>
+    /// <remarks>
+    /// The certificate uses a 2048-bit RSA key, SHA-256, and digital signature and key encipherment usages. It is not a CA certificate.
+    /// </remarks>
+    /// <seealso cref="ListPfxFiles"/>
     public static string CreateSelfSignedPfx(string contentRoot, string subjectName, string password, DateOnly expiresOn)
     {
         var safeName = string.Concat(subjectName.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));

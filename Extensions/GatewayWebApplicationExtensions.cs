@@ -3,8 +3,17 @@ using HQ.MCPGateway.Constants;
 
 namespace HQ.MCPGateway.Extensions;
 
+/// <summary>
+/// Extension methods on <see cref="WebApplication"/> that map the gateway's anonymous discovery and access-denied endpoints.
+/// </summary>
 public static class GatewayWebApplicationExtensions
 {
+    /// <summary>
+    /// Maps the RFC 9728 protected-resource metadata endpoints and the access-denied page.
+    /// </summary>
+    /// <param name="app">The web application to configure.</param>
+    /// <param name="gatewayOptions">The gateway options that supply the resource identifier and authorization server URL.</param>
+    /// <returns>The same application, to allow chaining.</returns>
     public static WebApplication MapWellKnownEndpoints(
         this WebApplication app,
         GatewayOptions gatewayOptions)

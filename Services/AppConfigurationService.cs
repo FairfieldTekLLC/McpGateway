@@ -16,20 +16,37 @@ public sealed class AppConfigurationService(
     IWebHostEnvironment environment,
     GatewayDb db)
 {
+    /// <summary>
+    /// Parsing options for the settings file. Comments are skipped and trailing commas are tolerated.
+    /// </summary>
+    /// <seealso cref="ReadFileSettings"/>
     private static readonly JsonDocumentOptions ReadOptions = new()
     {
         CommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true
     };
 
+    /// <summary>
+    /// Serialization options for writing the settings file. Output is indented for readability.
+    /// </summary>
+    /// <seealso cref="ApplyToFile"/>
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
-    // Shipped, read-only defaults.
-        private string BaseSettingsPath => Path.Combine(environment.ContentRootPath, "appsettings.json");
+    /// <summary>
+    /// Path to the shipped, read-only <c>appsettings.json</c> under the content root.
+    /// </summary>
+    /// <seealso cref="SettingsPath"/>
+    private string BaseSettingsPath => Path.Combine(environment.ContentRootPath, "appsettings.json");
 
-        // Writable overrides in the gateway data folder.
-        private static string SettingsPath => AppDataPaths.SettingsFile;
+    /// <summary>
+    /// Path to the writable settings overrides file in the gateway data folder (<see cref="AppDataPaths.SettingsFile"/>).
+    /// </summary>
+    /// <seealso cref="BaseSettingsPath"/>
+    private static string SettingsPath => AppDataPaths.SettingsFile;
 
+    /// <summary>
+    /// Gets the <c>ConnectionStrings:Gateway</c> value, or an empty string when it is not configured.
+    /// </summary>
     private string ConnectionString => configuration.GetConnectionString("Gateway") ?? string.Empty;
 
     /// <summary>
@@ -167,6 +184,14 @@ public sealed class AppConfigurationService(
         return (changed, warnings);
     }
 
+    /// <summary>
+    /// Reads the shipped defaults and then the data-folder overrides, flattening both to colon-separated keys.
+    /// Later files win on conflicts.
+    /// </summary>
+    /// <returns>Key/value pairs from the settings files.</returns>
+    /// <seealso cref="Flatten"/>
+    /// <seealso cref="BaseSettingsPath"/>
+    /// <seealso cref="SettingsPath"/>
     private IEnumerable<KeyValuePair<string, string?>> ReadFileSettings()
     {
         // Shipped defaults first, then the data-folder overrides on top.
@@ -184,6 +209,14 @@ public sealed class AppConfigurationService(
         return merged.ToList();
     }
 
+    /// <summary>
+    /// Recursively converts a JSON node tree into flat, colon-separated key/value pairs.
+    /// Arrays use numeric indexes as key segments.
+    /// </summary>
+    /// <param name="prefix">The key path accumulated so far (empty at the root).</param>
+    /// <param name="node">The JSON node to flatten.</param>
+    /// <param name="result">The list that receives the flattened pairs.</param>
+    /// <seealso cref="Join"/>
     private static void Flatten(string prefix, JsonNode? node, List<KeyValuePair<string, string?>> result)
     {
         switch (node)
@@ -209,6 +242,12 @@ public sealed class AppConfigurationService(
         }
     }
 
+    /// <summary>
+    /// Writes the given key/value updates into the data-folder settings file, creating the file if needed.
+    /// A <c>null</c> value removes the key.
+    /// </summary>
+    /// <param name="updates">Map of colon-separated keys to new values (<c>null</c> deletes).</param>
+    /// <seealso cref="SetFileValue"/>
     private void ApplyToFile(IReadOnlyDictionary<string, string?> updates)
     {
         var root = (File.Exists(SettingsPath)
@@ -221,6 +260,13 @@ public sealed class AppConfigurationService(
         File.WriteAllText(SettingsPath, root.ToJsonString(WriteOptions));
     }
 
+    /// <summary>
+    /// Sets or removes a single value in the JSON tree, creating intermediate objects as needed when setting.
+    /// </summary>
+    /// <param name="root">The root JSON object to modify.</param>
+    /// <param name="key">Colon-separated key path.</param>
+    /// <param name="value">The value to set, or <c>null</c> to remove the key.</param>
+    /// <seealso cref="ApplyToFile"/>
     private static void SetFileValue(JsonObject root, string key, string? value)
     {
         var parts = key.Split(':');
@@ -254,6 +300,12 @@ public sealed class AppConfigurationService(
         current[parts[^1]] = JsonValue.Create(value);
     }
 
+    /// <summary>
+    /// Joins a key prefix and a segment with a colon, omitting the colon when the prefix is empty.
+    /// </summary>
+    /// <param name="prefix">The existing key path.</param>
+    /// <param name="name">The segment to append.</param>
+    /// <returns>The combined key.</returns>
     private static string Join(string prefix, string name) =>
         string.IsNullOrEmpty(prefix) ? name : $"{prefix}:{name}";
 }

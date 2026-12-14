@@ -6,7 +6,13 @@ namespace HQ.MCPGateway.Models;
 /// </summary>
 public sealed class AppSetting
 {
+    /// <summary>
+    /// Gets or sets the colon-separated configuration key, for example <c>Gateway:BaseUrl</c>.
+    /// </summary>
     public string Key { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Gets or sets the stored value as text, or <see langword="null"/> when the setting is unset.
+    /// </summary>
     public string? Value { get; set; }
 }

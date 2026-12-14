@@ -7,6 +7,20 @@ using HQ.MCPGateway.Models;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Sends JSON-RPC requests to downstream MCP servers over HTTP, managing per-user sessions.
+/// </summary>
+/// <remarks>
+/// Sessions are pooled statically in <see cref="SessionPool"/> and keyed by server ID and user subject (see <see cref="BuildSessionKey"/>).
+/// Requests use <see cref="IOutboundAuth"/> for credentials and <see cref="IJsonRpcResponseReader"/> for response parsing.
+/// Call-level deadlines default to 90 seconds.
+/// </remarks>
+/// <param name="factory">Creates the named <c>mcp</c> HTTP client.</param>
+/// <param name="auth">Applies outbound authentication to each request.</param>
+/// <param name="responseReader">Parses JSON and SSE responses.</param>
+/// <param name="logger">Logger for session and retry diagnostics.</param>
+/// <param name="callDeadline">Optional per-call timeout. Defaults to 90 seconds when <c>null</c>.</param>
+/// <seealso cref="SweepExpiredSessions"/>
 public sealed class McpClient(
     IHttpClientFactory factory,
     IOutboundAuth auth,
@@ -14,25 +28,72 @@ public sealed class McpClient(
     ILogger<McpClient> logger,
     TimeSpan? callDeadline = null)
 {
+    /// <summary>
+    /// MCP protocol version requested during session initialization.
+    /// </summary>
     private const string DefaultProtocolVersion = McpConstants.ProtocolVersion;
+
+    /// <summary>
+    /// HTTP header that carries the downstream session identifier.
+    /// </summary>
     private const string SessionHeaderName = "Mcp-Session-Id";
+
+    /// <summary>
+    /// Lifetime of a cached session before it is considered expired.
+    /// </summary>
     private static readonly TimeSpan SessionTtl = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Call timeout used when no <c>callDeadline</c> is supplied.
+    /// </summary>
     private static readonly TimeSpan DefaultCallDeadline = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Effective timeout for calls made by this instance.
+    /// </summary>
     private readonly TimeSpan _callDeadline = callDeadline ?? DefaultCallDeadline;
 
+    /// <summary>
+    /// Static cache of active downstream sessions, keyed by <see cref="BuildSessionKey"/>.
+    /// </summary>
     private static readonly ConcurrentDictionary<string, SessionCacheEntry> SessionPool =
         new(StringComparer.Ordinal);
 
-    // Per-session single-flight initializers prevent duplicate initialize handshakes.
+    /// <summary>
+    /// Per-session single-flight initializers. They prevent duplicate <c>initialize</c> handshakes.
+    /// </summary>
     private static readonly ConcurrentDictionary<string, Lazy<Task<SessionCacheEntry>>> SessionInitializers =
         new(StringComparer.Ordinal);
 
-    // Fixed lock set protects session dictionary updates without unbounded lock growth.
+    /// <summary>
+    /// Fixed set of 64 locks that guard <see cref="SessionPool"/> updates without unbounded lock growth.
+    /// </summary>
+    /// <seealso cref="GetSessionPoolLockIndex"/>
     private static readonly SemaphoreSlim[] SessionPoolLocks =
         Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
+    /// <summary>
+    /// A cached downstream session.
+    /// </summary>
+    /// <param name="SessionId">The downstream <c>Mcp-Session-Id</c> value (may be empty).</param>
+    /// <param name="ProtocolVersion">The negotiated protocol version.</param>
+    /// <param name="ExpiresUtc">UTC time after which the session is stale.</param>
     private sealed record SessionCacheEntry(string SessionId, string ProtocolVersion, DateTimeOffset ExpiresUtc);
 
+    /// <summary>
+    /// Calls a JSON-RPC method on a downstream MCP server, reusing a cached session when possible.
+    /// If a reused session is rejected with HTTP 404, the session is recreated and the call retried once.
+    /// <c>tools/call</c> is never retried automatically.
+    /// </summary>
+    /// <param name="server">The downstream server configuration.</param>
+    /// <param name="method">The JSON-RPC method name, such as <c>tools/call</c>.</param>
+    /// <param name="parameters">The method parameters, or <c>null</c>.</param>
+    /// <param name="ct">Caller cancellation token. The call is also bounded by the call deadline.</param>
+    /// <param name="user">The gateway caller, used for authentication and session keying.</param>
+    /// <param name="onRequestSending">Optional callback invoked just before the request is sent.</param>
+    /// <returns>The JSON-RPC <c>result</c> element.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the endpoint is not HTTP or HTTPS.</exception>
+    /// <exception cref="McpDownstreamErrorException">Thrown when the downstream returns a JSON-RPC error.</exception>
     public async Task<JsonElement> CallAsync(
         McpServer server,
         string method,
@@ -102,6 +163,13 @@ public sealed class McpClient(
         }
     }
 
+    /// <summary>
+    /// Builds the session-pool key from the server ID and the caller's subject, so sessions are not shared across users.
+    /// </summary>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The caller, or <c>null</c> for anonymous calls.</param>
+    /// <returns>A key in the form <c>{serverId}:{subject}</c>.</returns>
+    /// <seealso cref="SecurityUserService.ResolveSubject"/>
     private static string BuildSessionKey(McpServer server, ClaimsPrincipal? user)
     {
         var subject = user is null
@@ -111,12 +179,20 @@ public sealed class McpClient(
         return $"{server.Id}:{subject}";
     }
 
+    /// <summary>
+    /// Maps a session key to one of the fixed <see cref="SessionPoolLocks"/> entries.
+    /// </summary>
+    /// <param name="sessionKey">The session key.</param>
+    /// <returns>The lock index.</returns>
     private static int GetSessionPoolLockIndex(string sessionKey)
     {
         return (int)((uint)StringComparer.Ordinal.GetHashCode(sessionKey) % (uint)SessionPoolLocks.Length);
     }
 
-    // Removes expired sessions that are never requested again, so the static pool cannot grow without bound.
+    /// <summary>
+    /// Removes expired sessions that are never requested again, so the static <see cref="SessionPool"/> cannot grow without bound.
+    /// </summary>
+    /// <remarks>Intended to be called periodically by <c>McpSessionPoolSweepService</c>.</remarks>
     public static void SweepExpiredSessions()
     {
         var now = DateTimeOffset.UtcNow;
@@ -139,6 +215,13 @@ public sealed class McpClient(
         }
     }
 
+    /// <summary>
+    /// Decides whether a failed call should be retried with a fresh session.
+    /// </summary>
+    /// <param name="reusedSession">Whether the failed call used a cached session.</param>
+    /// <param name="method">The JSON-RPC method name.</param>
+    /// <param name="ex">The HTTP failure.</param>
+    /// <returns><c>true</c> only for a reused session that returned HTTP 404, for methods other than <c>tools/call</c>.</returns>
     private static bool ShouldRetryWithFreshSession(bool reusedSession, string method, HttpRequestException ex)
     {
         if (!reusedSession)
@@ -152,6 +235,16 @@ public sealed class McpClient(
         return ex.StatusCode == HttpStatusCode.NotFound;
     }
 
+    /// <summary>
+    /// Returns a valid cached session or creates one. Expired entries are removed and closed first.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="sessionKey">The key from <see cref="BuildSessionKey"/>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The session entry and whether it was reused from the cache.</returns>
+    /// <seealso cref="InitializeAndCacheSessionAsync"/>
     private async Task<(SessionCacheEntry Session, bool ReusedSession)> GetOrCreateSessionAsync(
         HttpClient client,
         McpServer server,
@@ -210,6 +303,15 @@ public sealed class McpClient(
         }
     }
 
+    /// <summary>
+    /// Performs the MCP <c>initialize</c> and <c>notifications/initialized</c> handshake and caches the resulting session.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="sessionKey">The session-pool key.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The new session entry.</returns>
     private async Task<SessionCacheEntry> InitializeAndCacheSessionAsync(
         HttpClient client,
         McpServer server,
@@ -255,6 +357,15 @@ public sealed class McpClient(
         return created;
     }
 
+    /// <summary>
+    /// Sends an HTTP <c>DELETE</c> to close a downstream session. Failures are logged, never thrown.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="sessionId">The session to close. Does nothing when empty.</param>
+    /// <param name="protocolVersion">The protocol version to send in the header.</param>
+    /// <returns>A task that completes when the close attempt finishes.</returns>
     private async Task CloseSessionAsync(
         HttpClient client,
         McpServer server,
@@ -297,6 +408,14 @@ public sealed class McpClient(
         }
     }
 
+    /// <summary>
+    /// Sends the MCP <c>initialize</c> request.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The downstream session ID (may be <c>null</c>) and the negotiated protocol version.</returns>
     private async Task<(string? SessionId, string ProtocolVersion)> InitializeAsync(
         HttpClient client,
         McpServer server,
@@ -335,6 +454,16 @@ public sealed class McpClient(
         return (responseSessionId, protocolVersion);
     }
 
+    /// <summary>
+    /// Sends the <c>notifications/initialized</c> notification, which has no response body.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="sessionId">The downstream session ID, if any.</param>
+    /// <param name="protocolVersion">The negotiated protocol version.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the notification has been sent.</returns>
     private async Task SendInitializedAsync(
         HttpClient client,
         McpServer server,
@@ -356,6 +485,12 @@ public sealed class McpClient(
             ct);
     }
 
+    /// <summary>
+    /// Adds the <c>Accept</c>, <c>MCP-Protocol-Version</c>, and session headers to a request.
+    /// </summary>
+    /// <param name="request">The request to modify.</param>
+    /// <param name="protocolVersion">The protocol version header value.</param>
+    /// <param name="sessionId">The session header value, if any.</param>
     private static void AddCommonHeaders(
         HttpRequestMessage request,
         string protocolVersion,
@@ -369,6 +504,12 @@ public sealed class McpClient(
             request.Headers.TryAddWithoutValidation(SessionHeaderName, sessionId);
     }
 
+    /// <summary>
+    /// Returns the first value of a response header.
+    /// </summary>
+    /// <param name="response">The HTTP response.</param>
+    /// <param name="name">The header name.</param>
+    /// <returns>The header value, or <c>null</c> when absent.</returns>
     private static string? GetHeaderValue(HttpResponseMessage response, string name)
     {
         return response.Headers.TryGetValues(name, out var values)
@@ -376,6 +517,12 @@ public sealed class McpClient(
             : null;
     }
 
+    /// <summary>
+    /// Throws an <see cref="HttpRequestException"/> with diagnostic headers and a body preview when the response is not successful.
+    /// </summary>
+    /// <param name="response">The HTTP response to check.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="HttpRequestException">Thrown for non-success status codes.</exception>
     private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.IsSuccessStatusCode)
@@ -406,6 +553,23 @@ public sealed class McpClient(
             statusCode: response.StatusCode);
     }
 
+    /// <summary>
+    /// Sends one JSON-RPC POST to the downstream server, applies authentication and correlation headers,
+    /// and optionally parses the response envelope.
+    /// </summary>
+    /// <param name="client">The HTTP client to use.</param>
+    /// <param name="server">The downstream server.</param>
+    /// <param name="user">The gateway caller.</param>
+    /// <param name="method">The JSON-RPC method name.</param>
+    /// <param name="parameters">The method parameters, or <c>null</c>.</param>
+    /// <param name="protocolVersion">The protocol version header value.</param>
+    /// <param name="sessionId">The session header value, if any.</param>
+    /// <param name="includeId">Whether to include a request ID. Notifications set this to <c>false</c>.</param>
+    /// <param name="expectEnvelope">Whether to parse a JSON-RPC response envelope.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="beforeSend">Optional callback invoked after the request may have reached the server.</param>
+    /// <returns>The parsed envelope (or <c>null</c>) and the session ID returned by the server.</returns>
+    /// <seealso cref="BuildJsonRpcContent"/>
     private async Task<(JsonElement? Envelope, string? SessionId)> SendJsonRpcAsync(
         HttpClient client,
         McpServer server,
@@ -448,6 +612,13 @@ public sealed class McpClient(
         return (envelope, returnedSessionId);
     }
 
+    /// <summary>
+    /// Builds a JSON-RPC 2.0 request body. The ID is a random GUID and is omitted for notifications.
+    /// </summary>
+    /// <param name="method">The JSON-RPC method name.</param>
+    /// <param name="parameters">The method parameters, or <c>null</c>.</param>
+    /// <param name="includeId">Whether to include an <c>id</c> property.</param>
+    /// <returns>JSON content for the request.</returns>
     private static HttpContent BuildJsonRpcContent(string method, object? parameters, bool includeId)
     {
         if (includeId)

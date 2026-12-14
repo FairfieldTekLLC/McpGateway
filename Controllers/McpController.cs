@@ -7,6 +7,20 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HQ.MCPGateway.Controllers;
 
+/// <summary>
+/// Protected MCP JSON-RPC endpoint
+/// </summary>
+/// <param name="toolRegistry">Registry of tools exposed to MCP clients.</param>
+/// <param name="dispatcher">Executes tool calls for the resolved principal.</param>
+/// <param name="users">Security user service used to resolve and activate the caller.</param>
+/// <param name="errorAuditor">Records failed calls for auditing.</param>
+/// <param name="logger">Logger for MCP diagnostics.</param>
+/// <remarks>
+/// Requests are accepted with OpenIddict validation tokens and the <see cref="AuthorizationPolicies.McpApiAccess"/> policy.
+/// Errors are returned as JSON-RPC error objects, not HTTP failures, and include a correlation ID where applicable.
+/// </remarks>
+/// <seealso cref="SecurityUserService"/>
+/// <seealso cref="GatewayErrorAuditor"/>
 [ApiController]
 [Authorize(AuthenticationSchemes = AuthSchemes.OpenIddictValidation, Policy = AuthorizationPolicies.McpApiAccess)]
 [Route(EndpointPaths.McpRoute)]
@@ -18,15 +32,37 @@ public sealed class McpController(
     ILogger<McpController> logger)
     : ControllerBase
 {
+    /// <summary>
+    /// Maximum accepted request body size. Set to <see cref="long.MaxValue"/> because tool arguments may be very large.
+    /// </summary>
     // MCP calls may include very large tool arguments (for example base64 content).
     private const long McpRequestLimitBytes = long.MaxValue;
 
+    /// <summary>
+    /// Gets the correlation ID for the current request, taken from middleware or the trace identifier.
+    /// </summary>
+    /// <value>The correlation ID string quoted in JSON-RPC error data.</value>
     // Same ID the middleware stores and the audit log records, so callers can quote it.
     private string CorrelationId =>
         HttpContext.Items.TryGetValue(CorrelationIdMiddleware.ItemKey, out var id) && id is string s
             ? s
             : HttpContext.TraceIdentifier;
 
+    /// <summary>
+    /// Validates and dispatches a single MCP JSON-RPC request.
+    /// </summary>
+    /// <param name="request">The raw JSON-RPC request body.</param>
+    /// <param name="ct">Token that cancels the request.</param>
+    /// <returns>
+    /// <c>400</c> for non-object bodies, <c>202</c> for notifications without an <c>id</c>, <c>401</c> for missing
+    /// or inactive users, and otherwise <c>200</c> with a JSON-RPC <c>result</c> or <c>error</c>.
+    /// </returns>
+    /// <remarks>
+    /// Missing <c>method</c> and missing <c>params</c> for <c>tools/call</c> return JSON-RPC error <c>-32602</c>.
+    /// Exceptions map to <c>-32602</c> (invalid argument), <c>-32003</c> (permission denied),
+    /// <c>-32001</c> (upstream sign-in required), or <c>-32603</c> (internal error with correlation ID).
+    /// </remarks>
+    /// <seealso cref="CorrelationId"/>
     [HttpPost]
     [RequestSizeLimit(McpRequestLimitBytes)]
     public async Task<IActionResult> Post([FromBody] JsonElement request, CancellationToken ct)

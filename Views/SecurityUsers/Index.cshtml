@@ -1,6 +1,19 @@
 @model List<SecurityUser>
 
-<h2>Logged-in users</h2>
+<h2>Users</h2>
+
+@if (TempData["Notice"] is string notice)
+{
+    <p class="notice">@notice</p>
+}
+@if (TempData["Error"] is string error)
+{
+    <p class="error">@error</p>
+}
+<p>
+    Administrators: @Model.Count(u => u.IsGatewayAdmin && u.IsActive).
+    Tool permissions are assigned on the <a asp-controller="Grants" asp-action="Index">Grants</a> page.
+</p>
 
 <table class="responsive-cards">
     <thead>
@@ -12,6 +25,7 @@
         <th>Last MCP Seen (UTC)</th>
         <th>Last Web Seen (UTC)</th>
         <th>Created (UTC)</th>
+        <th>Actions</th>
     </tr>
     </thead>
     <tbody>
@@ -31,6 +45,18 @@
             <td data-label="Last MCP Seen (UTC)">@(user.LastMcpSeenUtc?.ToString("u") ?? "-")</td>
             <td data-label="Last Web Seen (UTC)">@(user.LastWebSeenUtc?.ToString("u") ?? "-")</td>
             <td data-label="Created (UTC)">@user.CreatedUtc.ToString("u")</td>
+                        <td data-label="Actions">
+                            <form method="post" asp-action="SetAccess" style="display:inline">
+                                <input type="hidden" name="id" value="@user.Id" />
+                                <input type="hidden" name="isGatewayAdmin" value="@((!user.IsGatewayAdmin).ToString().ToLowerInvariant())" />
+                                <button type="submit">@(user.IsGatewayAdmin ? "Remove admin" : "Make admin")</button>
+                            </form>
+                            <form method="post" asp-action="SetAccess" style="display:inline">
+                                <input type="hidden" name="id" value="@user.Id" />
+                                <input type="hidden" name="isActive" value="@((!user.IsActive).ToString().ToLowerInvariant())" />
+                                <button type="submit">@(user.IsActive ? "Deactivate" : "Activate")</button>
+                            </form>
+                        </td>
         </tr>
     }
     </tbody>

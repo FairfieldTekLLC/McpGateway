@@ -6,12 +6,31 @@ using Microsoft.Identity.Web;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Searches and lists users in the Microsoft Entra directory through Microsoft Graph, using a delegated token
+/// obtained from <see cref="IEntraDelegatedTokenService"/>.
+/// </summary>
+/// <param name="tokenService">Supplies delegated Graph access tokens for the signed-in user.</param>
+/// <param name="httpClientFactory">Creates the <c>graph</c> HTTP client.</param>
+/// <param name="configuration">Supplies the optional <c>AzureAd:GraphUserReadScope</c> override.</param>
+/// <param name="logger">Logger for Graph request diagnostics.</param>
+/// <seealso cref="IEntraDelegatedTokenService"/>
+/// <seealso cref="PrincipalLookupItem"/>
 public sealed class EntraDirectoryService(
     IEntraDelegatedTokenService tokenService,
     IHttpClientFactory httpClientFactory,
     IConfiguration configuration,
     ILogger<EntraDirectoryService> logger)
 {
+    /// <summary>
+    /// Searches Graph users by display name, mail, or user principal name. Quotes and backslashes are removed from the term.
+    /// </summary>
+    /// <param name="user">The signed-in user's claims principal, used to acquire a Graph token.</param>
+    /// <param name="term">The search text; terms shorter than two characters return an empty list.</param>
+    /// <param name="ct">Token used to cancel the request.</param>
+    /// <returns>Up to 25 matching <see cref="PrincipalLookupItem"/> entries.</returns>
+    /// <exception cref="HttpRequestException">Thrown when the Graph request fails.</exception>
+    /// <seealso cref="ListUsersAsync"/>
     public async Task<List<PrincipalLookupItem>> SearchUsersAsync(
         ClaimsPrincipal user,
         string term,
@@ -94,6 +113,11 @@ public sealed class EntraDirectoryService(
         }
     }
 
+    /// <summary>
+    /// Converts a Graph user JSON entry into a <see cref="PrincipalLookupItem"/> with a display label that includes the mail or UPN.
+    /// </summary>
+    /// <param name="entry">A single element of the Graph <c>value</c> array.</param>
+    /// <returns>The lookup item, or <c>null</c> when the entry has no id.</returns>
     private static PrincipalLookupItem? ToLookupItem(JsonElement entry)
     {
         var id = entry.TryGetProperty("id", out var idElement)
@@ -127,6 +151,14 @@ public sealed class EntraDirectoryService(
         };
     }
 
+    /// <summary>
+    /// Lists up to 999 Graph users for the grants dropdown.
+    /// </summary>
+    /// <param name="user">The signed-in user's claims principal, used to acquire a Graph token.</param>
+    /// <param name="ct">Token used to cancel the request.</param>
+    /// <returns>The users reported by Graph as <see cref="PrincipalLookupItem"/> entries.</returns>
+    /// <exception cref="HttpRequestException">Thrown when the Graph request fails.</exception>
+    /// <seealso cref="SearchUsersAsync"/>
     public async Task<List<PrincipalLookupItem>> ListUsersAsync(
         ClaimsPrincipal user,
         CancellationToken ct)

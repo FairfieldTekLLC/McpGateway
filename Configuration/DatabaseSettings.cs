@@ -13,6 +13,9 @@ namespace HQ.MCPGateway.Configuration;
 /// </summary>
 public static class DatabaseSettings
 {
+    /// <summary>
+    /// Default values applied when a key is not stored in the database. Currently enables migrations on startup.
+    /// </summary>
     private static readonly Dictionary<string, string?> Defaults = new(StringComparer.Ordinal)
     {
         ["Database:ApplyMigrationsOnStartup"] = "true"
@@ -87,6 +90,12 @@ public static class DatabaseSettings
         await tx.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// Creates a <see cref="GatewayDb"/> for the given provider and connection string, including OpenIddict entities.
+    /// </summary>
+    /// <param name="provider">The database platform to use.</param>
+    /// <param name="connectionString">The connection string to open.</param>
+    /// <returns>A new context that the caller must dispose.</returns>
     private static GatewayDb CreateContext(DatabaseProvider provider, string connectionString)
     {
         var options = new DbContextOptionsBuilder<GatewayDb>()
@@ -97,6 +106,12 @@ public static class DatabaseSettings
         return new GatewayDb(options);
     }
 
+    /// <summary>
+    /// Recursively converts a JSON node into flat <see cref="AppSetting"/> rows. Arrays and objects are expanded using colon-separated child keys; null nodes are skipped.
+    /// </summary>
+    /// <param name="key">The configuration path of the current node.</param>
+    /// <param name="node">The JSON node to flatten.</param>
+    /// <param name="rows">The list that receives the generated rows.</param>
     private static void Flatten(string key, JsonNode? node, List<AppSetting> rows)
     {
         switch (node)

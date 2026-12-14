@@ -2,6 +2,9 @@ using Microsoft.Extensions.Configuration;
 
 namespace HQ.MCPGateway.Setup;
 
+/// <summary>
+/// Identifies the input control rendered for a <see cref="SetupField"/> in the setup wizard.
+/// </summary>
 public enum SetupFieldKind
 {
     Text,
@@ -12,8 +15,24 @@ public enum SetupFieldKind
     Select
 }
 
+/// <summary>
+/// Describes a single setting collected by the setup wizard.
+/// </summary>
+/// <param name="Key">The colon-separated configuration key the value is saved under, for example <c>AzureAd:ClientId</c>.</param>
+/// <param name="Label">The label displayed next to the input.</param>
+/// <param name="Kind">The control type used to edit the value.</param>
+/// <param name="Required">Whether the value must be provided before the gateway can start.</param>
+/// <param name="Help">Help text shown beneath the input.</param>
+/// <param name="Placeholder">Optional placeholder text shown when the input is empty.</param>
+/// <param name="DefaultValue">Optional value pre-filled when no setting exists yet.</param>
 public sealed record SetupField(string Key, string Label, SetupFieldKind Kind, bool Required, string Help, string? Placeholder = null, string? DefaultValue = null);
 
+/// <summary>
+/// Groups related <see cref="SetupField"/> entries into a single page of the setup wizard.
+/// </summary>
+/// <param name="Title">The heading displayed for the step.</param>
+/// <param name="Intro">Introductory text describing the step.</param>
+/// <param name="Fields">The fields collected on this step, in display order.</param>
 public sealed record SetupStep(string Title, string Intro, IReadOnlyList<SetupField> Fields);
 
 /// <summary>
@@ -21,6 +40,12 @@ public sealed record SetupStep(string Title, string Intro, IReadOnlyList<SetupFi
 /// </summary>
 public static class SetupWizard
 {
+    /// <summary>
+    /// The ordered wizard pages: Database, Microsoft Entra ID, OAuth, and Gateway.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="GetMissingSettings"/> and <see cref="SetupValidator"/> derive their required-field checks from this list.
+    /// </remarks>
     public static readonly IReadOnlyList<SetupStep> Steps =
     [
         new SetupStep(
@@ -113,6 +138,12 @@ public static class SetupWizard
     /// <summary>
     /// Returns the keys of required settings that are missing or empty.
     /// </summary>
+    /// <param name="getValue">A delegate that returns the current value for a configuration key, or <see langword="null"/> when unset.</param>
+    /// <returns>A list of missing setting keys. The list is empty when all required settings are present.</returns>
+    /// <remarks>
+    /// Certificate file fields are checked against their data key via <see cref="OAuthCertificateLoader.DataKey"/>.
+    /// Entra requires either <c>AzureAd:ClientSecret</c> or <c>AzureAd:ClientCertificateData</c>.
+    /// </remarks>
     public static IReadOnlyList<string> GetMissingSettings(Func<string, string?> getValue)
     {
         var missing = Steps
@@ -132,6 +163,12 @@ public static class SetupWizard
         return missing;
     }
 
+    /// <summary>
+    /// Determines whether the setup wizard must run because required settings are absent.
+    /// </summary>
+    /// <param name="configuration">The configuration to inspect.</param>
+    /// <returns><see langword="true"/> when at least one required setting is missing; otherwise <see langword="false"/>.</returns>
+    /// <seealso cref="GetMissingSettings"/>
     public static bool IsSetupRequired(IConfiguration configuration) =>
         GetMissingSettings(key => configuration[key]).Count > 0;
 }

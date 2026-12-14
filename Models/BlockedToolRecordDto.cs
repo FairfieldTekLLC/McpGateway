@@ -1,5 +1,8 @@
 namespace HQ.MCPGateway.Models;
 
+/// <summary>
+/// A row in the blocked-tool report, describing one denied tool call.
+/// </summary>
 public sealed class BlockedToolRecordDto
 {
     public DateTimeOffset Timestamp { get; set; }

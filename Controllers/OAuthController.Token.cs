@@ -13,6 +13,16 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 
 public sealed partial class OAuthController
 {
+    /// <summary>
+    /// Handles the OAuth token endpoint for authorization-code and refresh-token grants.
+    /// </summary>
+    /// <returns>
+    /// A sign-in result carrying the issued tokens, or an OAuth error when the grant is unsupported or invalid.
+    /// </returns>
+    /// <remarks>
+    /// Only <c>authorization_code</c> and <c>refresh_token</c> grants are accepted. Entra identity claims are
+    /// routed to access tokens only.
+    /// </remarks>
     [HttpPost("~" + EndpointPaths.OAuthToken)]
     [EnableRateLimiting("OAuthToken")]
     [AllowAnonymous]

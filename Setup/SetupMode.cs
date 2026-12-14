@@ -10,7 +10,15 @@ namespace HQ.MCPGateway.Setup;
 /// </summary>
 public static class SetupMode
 {
-    public static async Task RunAsync(string[] args, IReadOnlyDictionary<string, string> problems)
+    /// <summary>
+    /// Hosts the setup wizard until <see cref="SetupCompletion"/> is signaled, then stops the temporary host.
+    /// </summary>
+    /// <param name="args">Command-line arguments passed to <see cref="WebApplication.CreateBuilder(string[])"/>.</param>
+    /// <param name="problems">Setting keys mapped to validation messages, logged as warnings at startup.</param>
+    /// <returns>A task that completes after setup finishes and the temporary host is disposed.</returns>
+    public static async Task RunAsync(
+        string[] args,
+        IReadOnlyDictionary<string, string> problems)
     {
         var builder = WebApplication.CreateBuilder(args);
         builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);

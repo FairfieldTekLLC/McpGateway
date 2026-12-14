@@ -6,9 +6,20 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HQ.MCPGateway.Controllers;
 
+/// <summary>
+/// Serves the administrator dashboard page and its JSON data endpoints.
+/// </summary>
+/// <param name="dashboardData">Service that builds dashboard view models and blocked-tool records.</param>
+/// <seealso cref="HomeDashboardDataService"/>
 [Authorize(Policy = AuthorizationPolicies.GatewayAdmin)]
 public sealed class HomeController(IHomeDashboardDataService dashboardData) : Controller
 {
+    /// <summary>
+    /// Renders the administrator dashboard page.
+    /// </summary>
+    /// <param name="q">Optional search text used to filter dashboard data.</param>
+    /// <param name="ct">Token that cancels the data build.</param>
+    /// <returns>The dashboard view populated with a <see cref="HomeDashboardViewModel"/>.</returns>
     [HttpGet]
     public async Task<IActionResult> Index([FromQuery] string? q, CancellationToken ct)
     {
@@ -16,6 +27,13 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
         return View(model);
     }
 
+    /// <summary>
+    /// Returns the dashboard metrics as camel-case JSON for live updates.
+    /// </summary>
+    /// <param name="q">Optional search text used to filter dashboard data.</param>
+    /// <param name="ct">Token that cancels the data build.</param>
+    /// <returns>An <see cref="OkObjectResult"/> containing connection, error, latency, payload, health, user, chart, and activity data.</returns>
+    /// <seealso cref="HomeDashboardDataService.ToUpdateDto"/>
     [HttpGet("/api/dashboard")]
     public async Task<IActionResult> Dashboard([FromQuery] string? q, CancellationToken ct)
     {
@@ -61,6 +79,12 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
         });
     }
 
+    /// <summary>
+    /// Returns recent denied tool calls for the dashboard.
+    /// </summary>
+    /// <param name="take">Maximum number of records to return. Defaults to 100.</param>
+    /// <param name="ct">Token that cancels the query.</param>
+    /// <returns>An <see cref="OkObjectResult"/> containing timestamp, user, server, tool, action, and error code for each row.</returns>
     [HttpGet("/api/dashboard/blocked-tools")]
     public async Task<IActionResult> BlockedTools([FromQuery] int take = 100, CancellationToken ct = default)
     {

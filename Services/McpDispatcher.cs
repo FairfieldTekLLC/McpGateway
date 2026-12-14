@@ -5,8 +5,30 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Routes inbound MCP JSON-RPC tool calls to the appropriate gateway operation.
+/// </summary>
+/// <remarks>
+/// Supported gateway tools are <c>search_tools</c>, <c>get_tool_schema</c>, <c>get_log_entry</c>, and
+/// <c>execute_tool</c>. Discovery and execution are delegated to <see cref="GatewayService"/>; audit lookups
+/// read <see cref="GatewayDb.Audits"/> directly. Implements <see cref="IMcpDispatcher"/>.
+/// </remarks>
+/// <param name="gateway">Core service that searches, returns schemas for, and executes downstream tools.</param>
+/// <param name="db">Database context used for audit log queries.</param>
+/// <param name="logger">Logger for upload telemetry and log-entry access events.</param>
 public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<McpDispatcher> logger) : IMcpDispatcher
 {
+    /// <summary>
+    /// Parses a JSON-RPC <c>tools/call</c> payload and dispatches it to the matching gateway tool.
+    /// </summary>
+    /// <param name="principal">Object ID of the calling user, used for authorization and auditing.</param>
+    /// <param name="parameters">The JSON params object containing <c>name</c> and <c>arguments</c>.</param>
+    /// <param name="user">The authenticated <see cref="ClaimsPrincipal"/> of the caller.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>An MCP result object with a <c>content</c> array of text blocks.</returns>
+    /// <exception cref="ArgumentException">Thrown when the payload is malformed or the tool name is unknown.</exception>
+    /// <seealso cref="ExecuteToolAsync"/>
+    /// <seealso cref="GetLogEntryAsync"/>
     public async Task<object> DispatchAsync(string principal, JsonElement parameters, ClaimsPrincipal user, CancellationToken ct)
     {
         if (parameters.ValueKind != JsonValueKind.Object)
@@ -45,6 +67,15 @@ public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<
         return new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(value) } } };
     }
 
+    /// <summary>
+    /// Executes a downstream tool through <see cref="GatewayService.ExecuteAsync"/>. Logs size metrics
+    /// for base64 uploads and forwards the optional idempotency key.
+    /// </summary>
+    /// <param name="principal">Object ID of the calling user.</param>
+    /// <param name="args">The <c>execute_tool</c> arguments containing <c>toolId</c>, <c>arguments</c>, and optional <c>idempotencyKey</c>.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="user">The authenticated caller.</param>
+    /// <returns>The downstream result, wrapped as MCP text content when it does not already contain <c>content</c>.</returns>
     private async Task<object> ExecuteToolAsync(string principal, JsonElement args, CancellationToken ct, ClaimsPrincipal user)
     {
         var toolId = GetRequiredInt(args, "toolId");
@@ -77,6 +108,17 @@ public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<
         return new { content = new[] { new { type = "text", text = JsonSerializer.Serialize(downstream) } } };
     }
 
+    /// <summary>
+    /// Retrieves a single audit log entry by numeric <c>id</c> or by <c>correlationId</c>.
+    /// Non-admin callers can only see entries whose <c>PrincipalObjectId</c> matches their own principal;
+    /// other entries return the same "not found" error so existence is not leaked.
+    /// </summary>
+    /// <param name="principal">Object ID of the calling user.</param>
+    /// <param name="arguments">Arguments containing either <c>id</c> or <c>correlationId</c>.</param>
+    /// <param name="user">The caller; the <c>Gateway.Admin</c> role grants access to all entries.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>An anonymous projection of the most recent matching audit entry.</returns>
+    /// <exception cref="ArgumentException">Thrown when neither identifier is supplied or no entry matches.</exception>
     private async Task<object> GetLogEntryAsync(string principal, JsonElement arguments, ClaimsPrincipal user, CancellationToken ct)
     {
         long? id = arguments.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt64(out var parsedId)
@@ -128,6 +170,14 @@ public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<
         return entry;
     }
 
+    /// <summary>
+    /// Returns a required property from a JSON object.
+    /// </summary>
+    /// <param name="obj">The JSON object to read.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The property value.</returns>
+    /// <exception cref="ArgumentException">Thrown when the property is missing.</exception>
+    /// <seealso cref="GetRequiredInt"/>
     private static JsonElement GetRequiredProperty(JsonElement obj, string name)
     {
         if (!obj.TryGetProperty(name, out var value))
@@ -136,6 +186,14 @@ public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<
         return value;
     }
 
+    /// <summary>
+    /// Returns a required property parsed as a 32-bit integer.
+    /// </summary>
+    /// <param name="obj">The JSON object to read.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The integer value.</returns>
+    /// <exception cref="ArgumentException">Thrown when the property is missing or not an integer.</exception>
+    /// <seealso cref="GetRequiredProperty"/>
     private static int GetRequiredInt(JsonElement obj, string name)
     {
         var value = GetRequiredProperty(obj, name);
@@ -145,6 +203,13 @@ public sealed class McpDispatcher(GatewayService gateway, GatewayDb db, ILogger<
         return parsed;
     }
 
+    /// <summary>
+    /// Reads an optional 32-bit integer property, falling back to a default when absent or invalid.
+    /// </summary>
+    /// <param name="args">The JSON object to read.</param>
+    /// <param name="name">The property name.</param>
+    /// <param name="fallback">Value returned when the property is missing or not an integer.</param>
+    /// <returns>The parsed value or <paramref name="fallback"/>.</returns>
     private static int OptInt(JsonElement args, string name, int fallback)
     {
         return args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n)

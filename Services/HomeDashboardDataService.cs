@@ -5,21 +5,48 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Builds the home dashboard from audit, user, server, and tool data, and lists recent blocked-tool records.
+/// </summary>
+/// <param name="db">The gateway database context used for read-only queries.</param>
+/// <param name="rateLimits">Source of rate-limit rejection counts for the current UTC day.</param>
+/// <seealso cref="IHomeDashboardDataService"/>
+/// <seealso cref="RateLimitMetrics"/>
+/// <seealso cref="GatewayService"/>
 public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rateLimits) : IHomeDashboardDataService
 {
+    /// <summary>Audit event code for a tool call that has started.</summary>
     private const string EventStarted = "TOOLS_CALL_STARTED";
+
+    /// <summary>Audit event code for a tool call that completed successfully.</summary>
+    /// <seealso cref="GatewayService"/>
     private const string EventCompleted = "TOOLS_CALL_COMPLETED";
+
+    /// <summary>Audit event code for a tool call that failed definitively.</summary>
     private const string EventFailed = "TOOLS_CALL_FAILED";
+
+    /// <summary>Audit event code for a tool call whose downstream outcome is unknown.</summary>
     private const string EventInDoubt = "TOOLS_CALL_IN_DOUBT";
 
-    // The activity log only shows the latest rows, so the search scans a bounded window.
+    /// <summary>
+    /// Maximum number of recent audit rows scanned when filtering the activity log.
+    /// The activity log only shows the latest rows, so the search scans a bounded window.
+    /// </summary>
     private const int RecentActivityScanLimit = 500;
+
+    /// <summary>Number of activity rows shown on the dashboard.</summary>
     private const int RecentActivityRows = 12;
 
-    // A server answering fewer than this share of today's calls is shown as degraded.
+    /// <summary>
+    /// Availability percentage below which a server is reported as degraded. A server answering fewer than this share
+    /// of today's calls is shown as degraded.
+    /// </summary>
     private const double DegradedAvailabilityPercent = 95.0;
 
-    // Slim projection: leaves the large ResultJson/ContextJson columns in the database.
+    /// <summary>
+    /// Slim projection of an audit row. It leaves the large ResultJson and ContextJson columns in the database.
+    /// </summary>
+    /// <seealso cref="ExecutionAudit"/>
     private sealed record CallRow(
         DateTimeOffset OccurredAt,
         string PrincipalObjectId,
@@ -32,6 +59,10 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         long? ResponseBytes,
         bool? UpstreamResponded);
 
+    /// <summary>
+    /// Expression that projects an <see cref="ExecutionAudit"/> into a <see cref="CallRow"/> in the database query.
+    /// </summary>
+    /// <seealso cref="CallRow"/>
     private static readonly Expression<Func<ExecutionAudit, CallRow>> ToCallRow = a => new CallRow(
         a.OccurredAt,
         a.PrincipalObjectId,
@@ -44,6 +75,13 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         a.ResponseBytes,
         a.UpstreamResponded);
 
+    /// <summary>
+    /// Builds the complete dashboard view model for the current UTC day, optionally filtering the recent activity list.
+    /// </summary>
+    /// <param name="query">Optional text matched against user, server, tool, event, and error labels; <c>null</c> applies no filter.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <returns>A populated <see cref="HomeDashboardViewModel"/>.</returns>
+    /// <seealso cref="IHomeDashboardDataService.BuildAsync"/>
     public async Task<HomeDashboardViewModel> BuildAsync(string? query, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow;
@@ -244,6 +282,14 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         };
     }
 
+    /// <summary>
+    /// Retrieves the most recent access-denied audit rows, resolved to user, server, and tool labels.
+    /// </summary>
+    /// <param name="take">The maximum number of records to return. Values of zero or less default to 50; values above 500 are capped at 500.</param>
+    /// <param name="ct">Token used to cancel the operation.</param>
+    /// <returns>A list of <see cref="BlockedToolRecordDto"/> items, newest first.</returns>
+    /// <seealso cref="GatewayService.ErrorAccessDenied"/>
+    /// <seealso cref="IHomeDashboardDataService.GetBlockedToolRecordsAsync"/>
     public async Task<List<BlockedToolRecordDto>> GetBlockedToolRecordsAsync(int take, CancellationToken ct)
     {
         take = take <= 0 ? 50 : Math.Min(take, 500);
@@ -313,6 +359,13 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         }).ToList();
     }
 
+    /// <summary>
+    /// Maps a dashboard view model to the reduced payload broadcast to live clients over SignalR.
+    /// </summary>
+    /// <param name="model">The source view model.</param>
+    /// <returns>A <see cref="HomeDashboardUpdateDto"/> containing the live metrics.</returns>
+    /// <seealso cref="DashboardBroadcastService"/>
+    /// <seealso cref="DashboardHub"/>
     public static HomeDashboardUpdateDto ToUpdateDto(HomeDashboardViewModel model)
     {
         return new HomeDashboardUpdateDto
@@ -336,22 +389,43 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         };
     }
 
+    /// <summary>
+    /// Returns <c>true</c> when the event or error code equals the expected value, ignoring case.
+    /// </summary>
+    /// <param name="value">The code read from the audit row; may be <c>null</c>.</param>
+    /// <param name="expected">The code to compare against.</param>
+    /// <returns><c>true</c> when the values match.</returns>
     private static bool Is(string? value, string expected)
     {
         return string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Determines whether a call was denied by access control.
+    /// </summary>
+    /// <param name="call">The projected audit row.</param>
+    /// <returns><c>true</c> when the error code is <see cref="GatewayService.ErrorAccessDenied"/>.</returns>
     private static bool IsDenied(CallRow call)
     {
         return Is(call.ErrorCode, GatewayService.ErrorAccessDenied);
     }
 
-    // The call reached the upstream stage and did not complete (explicit failure or unknown outcome).
+    /// <summary>
+    /// Determines whether a call reached the upstream stage and did not complete, either by explicit failure or unknown outcome.
+    /// </summary>
+    /// <param name="call">The projected audit row.</param>
+    /// <returns><c>true</c> when the event is <c>TOOLS_CALL_FAILED</c> or <c>TOOLS_CALL_IN_DOUBT</c>.</returns>
+    /// <seealso cref="GatewayService"/>
     private static bool IsFailed(CallRow call)
     {
         return Is(call.EventCode, EventFailed) || Is(call.EventCode, EventInDoubt);
     }
 
+    /// <summary>
+    /// Assigns a risk level and a display status to an audit row.
+    /// </summary>
+    /// <param name="call">The projected audit row.</param>
+    /// <returns>A tuple of risk (<c>low</c> or <c>high</c>) and status (<c>allowed</c>, <c>blocked</c>, <c>in progress</c>, or <c>failed</c>).</returns>
     private static (string Risk, string Status) Classify(CallRow call)
     {
         if (call.Success) return ("low", "allowed");
@@ -360,6 +434,11 @@ public sealed class HomeDashboardDataService(GatewayDb db, RateLimitMetrics rate
         return ("high", "failed");
     }
 
+    /// <summary>
+    /// Computes the rounded average of a set of values.
+    /// </summary>
+    /// <param name="values">The values to average.</param>
+    /// <returns>The rounded average, or <c>null</c> when the collection is empty.</returns>
     private static long? AverageOrNull(IReadOnlyCollection<long> values)
     {
         return values.Count == 0 ? null : (long)Math.Round(values.Average());

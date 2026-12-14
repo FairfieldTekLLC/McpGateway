@@ -8,8 +8,14 @@ public static class AppDataPaths
     /// <summary>Environment variable that overrides the gateway data folder.</summary>
     public const string EnvironmentVariableName = "HQ_MCPGATEWAY_DATA_PATH";
 
+    /// <summary>
+    /// The folder name appended to the platform data location.
+    /// </summary>
     private const string FolderName = "HQ.MCPGateway";
 
+    /// <summary>
+    /// Lazily resolved data folder path. Resolved once, on first access, by <see cref="ResolveRoot"/>.
+    /// </summary>
     private static readonly Lazy<string> RootPath = new(ResolveRoot);
 
     /// <summary>
@@ -30,6 +36,14 @@ public static class AppDataPaths
     /// </summary>
     public static string SettingsFile => GetFilePath("appsettings.json");
 
+    /// <summary>
+    /// Determines and creates the gateway data folder according to the resolution order documented on <see cref="Root"/>.
+    /// </summary>
+    /// <returns>The full path of the data folder that exists after this call.</returns>
+    /// <exception cref="IOException">Thrown when the fallback folder cannot be created.</exception>
+    /// <remarks>
+    /// The environment variable path is used as-is, with the directory created if needed. Permission failures on the default location fall back to the per-user local application data folder.
+    /// </remarks>
     private static string ResolveRoot()
     {
         var configured = Environment.GetEnvironmentVariable(EnvironmentVariableName);

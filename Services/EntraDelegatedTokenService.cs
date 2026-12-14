@@ -6,13 +6,33 @@ using Microsoft.Identity.Web;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Acquires delegated Microsoft Entra access tokens on behalf of the signed-in gateway user (On-Behalf-Of flow).
+/// </summary>
+/// <seealso cref="EntraDelegatedTokenService"/>
+/// <seealso cref="EntraDirectoryService"/>
 public interface IEntraDelegatedTokenService
 {
+    /// <summary>
+    /// Gets an access token for the given downstream API scope, acting as the signed-in user.
+    /// </summary>
+    /// <param name="user">The signed-in user's claims principal.</param>
+    /// <param name="scope">The downstream API scope to request.</param>
+    /// <returns>The access token string.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the user is unauthenticated or the tenant does not match.</exception>
     Task<string> GetTokenAsync(
         ClaimsPrincipal user,
         string scope);
 }
 
+/// <summary>
+/// Implements <see cref="IEntraDelegatedTokenService"/> by validating the tenant of the signed-in user and then calling
+/// <see cref="ITokenAcquisition"/> with a reconstructed identity that MSAL can resolve from the cache.
+/// </summary>
+/// <param name="tokenAcquisition">Microsoft.Identity.Web token acquisition service.</param>
+/// <param name="configuration">Application configuration; supplies <c>AzureAd:TenantId</c>.</param>
+/// <param name="environment">Hosting environment; enables verbose claim logging in Development.</param>
+/// <param name="logger">Logger for diagnostics and re-challenge warnings.</param>
 public sealed class EntraDelegatedTokenService(
     ITokenAcquisition tokenAcquisition,
     IConfiguration configuration,
@@ -20,6 +40,16 @@ public sealed class EntraDelegatedTokenService(
     ILogger<EntraDelegatedTokenService> logger)
     : IEntraDelegatedTokenService
 {
+    /// <summary>
+    /// Validates the user's Entra identity and tenant, then acquires a delegated token for <paramref name="scope"/>.
+    /// </summary>
+    /// <param name="user">The signed-in user's claims principal.</param>
+    /// <param name="scope">The downstream API scope to request.</param>
+    /// <returns>The access token string.</returns>
+    /// <exception cref="UnauthorizedAccessException">Thrown when the user is not authenticated, the identity or tenant is invalid, or the account tenant does not match.</exception>
+    /// <exception cref="InvalidOperationException">Thrown when <paramref name="scope"/> is empty.</exception>
+    /// <exception cref="MsalUiRequiredException">Thrown when the user must interactively consent again; it is logged and rethrown.</exception>
+    /// <seealso cref="IEntraDelegatedTokenService.GetTokenAsync"/>
     public async Task<string> GetTokenAsync(
         ClaimsPrincipal user,
         string scope)

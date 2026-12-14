@@ -8,9 +8,20 @@ namespace HQ.MCPGateway.Services;
 /// </summary>
 public sealed class RateLimitMetrics
 {
+    /// <summary>
+    /// The number of hourly buckets retained before older buckets are discarded (72 hours).
+    /// </summary>
     private const int RetainedHours = 72;
+
+    /// <summary>
+    /// Rejection counts keyed by Unix hour (seconds since epoch divided by 3600).
+    /// </summary>
     private readonly ConcurrentDictionary<long, long> _rejectionsByHour = new();
 
+    /// <summary>
+    /// Records one rejected request in the current UTC hour bucket and prunes buckets older than <see cref="RetainedHours"/>.
+    /// </summary>
+    /// <seealso cref="CountSince"/>
     public void RecordRejection()
     {
         var hour = ToHour(DateTimeOffset.UtcNow);
@@ -27,6 +38,12 @@ public sealed class RateLimitMetrics
     }
 
     /// <summary>Returns rejections recorded since the hour containing <paramref name="sinceUtc" />.</summary>
+    /// <summary>
+    /// Counts rejections recorded from the start of the hour containing <paramref name="sinceUtc"/> through the present.
+    /// </summary>
+    /// <param name="sinceUtc">The starting point; the whole UTC hour containing this value is included.</param>
+    /// <returns>The total number of rejections in the retained buckets at or after that hour.</returns>
+    /// <seealso cref="RecordRejection"/>
     public long CountSince(DateTimeOffset sinceUtc)
     {
         var fromHour = ToHour(sinceUtc);
@@ -40,6 +57,11 @@ public sealed class RateLimitMetrics
         return total;
     }
 
+    /// <summary>
+    /// Converts a timestamp to its Unix hour bucket.
+    /// </summary>
+    /// <param name="value">The timestamp to convert.</param>
+    /// <returns>The number of whole hours elapsed since the Unix epoch.</returns>
     private static long ToHour(DateTimeOffset value)
     {
         return value.ToUnixTimeSeconds() / 3600;

@@ -3,6 +3,9 @@ using HQ.MCPGateway.Constants;
 
 namespace HQ.MCPGateway.Models;
 
+/// <summary>
+/// Form model for creating or editing an <see cref="McpServer"/>. Validation attributes mirror the entity.
+/// </summary>
 public sealed class ServerEditorViewModel
 {
     public int Id { get; set; }

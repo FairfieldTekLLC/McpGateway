@@ -1,5 +1,8 @@
 namespace HQ.MCPGateway.Models;
 
+/// <summary>
+/// Model for the home dashboard page. It holds summary metrics, server health, top users, chart points, and recent activity.
+/// </summary>
 public sealed class HomeDashboardViewModel
 {
     public string SearchQuery { get; set; } = string.Empty;
@@ -27,6 +30,9 @@ public sealed class HomeDashboardViewModel
     public List<DashboardActivityRow> RecentActivity { get; set; } = [];
 }
 
+/// <summary>
+/// A user ranked by tool call volume on the dashboard.
+/// </summary>
 public sealed class DashboardTopUser
 {
     public string Subject { get; set; } = "";
@@ -34,6 +40,9 @@ public sealed class DashboardTopUser
     public int Count { get; set; }
 }
 
+/// <summary>
+/// Health summary for one MCP server on the dashboard.
+/// </summary>
 public sealed class DashboardServerHealth
 {
     public int ServerId { get; set; }
@@ -48,12 +57,21 @@ public sealed class DashboardServerHealth
     public DateTimeOffset? LastCallUtc { get; set; }
 }
 
+/// <summary>
+/// One hourly call-count point for the dashboard volume chart.
+/// </summary>
 public sealed class DashboardChartPoint
 {
+    /// <summary>Gets or sets the hour of day, from 0 to 23.</summary>
     public int Hour { get; set; }
+
+    /// <summary>Gets or sets the number of calls in that hour.</summary>
     public int Count { get; set; }
 }
 
+/// <summary>
+/// One row in the dashboard's recent activity table.
+/// </summary>
 public sealed class DashboardActivityRow
 {
     public DateTimeOffset Timestamp { get; set; }

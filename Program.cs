@@ -15,7 +15,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
-// Temporary diagnostics: record any unhandled startup exception to a file in the gateway data folder.
+// Diagnostics: record any unhandled exception (including startup failures) to startup-error.txt in the gateway data folder.
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
 {
     File.AppendAllText(
@@ -29,15 +29,15 @@ var builder = WebApplication.CreateBuilder(args);
 // override the appsettings.json that ships with the app.
 builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);
 
-// Only ConnectionStrings:Gateway
-// dbo.AppSettings and layered on top of the file-based configuration.
+// Database-stored settings (the dbo.AppSettings table, excluding ConnectionStrings:Gateway) are loaded
+// and layered on top of the file-based configuration.
 builder.Configuration.AddInMemoryCollection(
     await DatabaseSettings.LoadAsync(
         builder.Configuration.GetDatabaseProvider(),
         builder.Configuration.GetConnectionString("Gateway")));
 
-// First-run setup
-// completes, rebuild the host so the gateway starts in this same process (no restart).
+// First-run setup: validate required settings and database connectivity. If any problem is found, run the
+// setup wizard. When it completes, rebuild the host so the gateway starts in this same process (no restart).
 var startupProblems = await SetupValidator.GetProblemsAsync(
     key => builder.Configuration[key],
     AppDataPaths.Root,
@@ -46,6 +46,8 @@ var startupProblems = await SetupValidator.GetProblemsAsync(
 if (startupProblems.Count > 0)
 {
     await SetupMode.RunAsync(args, startupProblems);
+
+    // Rebuild the builder so settings saved by the wizard are picked up without restarting the process.
     builder = WebApplication.CreateBuilder(args);
     builder.Configuration.AddJsonFile(AppDataPaths.SettingsFile, optional: true, reloadOnChange: false);
     builder.Configuration.AddInMemoryCollection(
@@ -90,6 +92,7 @@ var oauthOptions =
     builder.Configuration.GetSection("OAuth").Get<OAuthOptions>()
     ?? throw new InvalidOperationException("OAuth options missing.");
 
+// Remove the Kestrel request body size cap (long.MaxValue) so large MCP payloads are not rejected by the server.
 builder.WebHost.ConfigureKestrel(options => { options.Limits.MaxRequestBodySize = long.MaxValue; });
 
 builder.Services.Configure<FormOptions>(options =>
@@ -100,6 +103,7 @@ builder.Services.Configure<FormOptions>(options =>
     options.ValueCountLimit = 20_000;
 });
 
+// Data protection keys are persisted to the file system and encrypted with the OAuth encryption certificate.
 var dataProtectionPath = builder.Configuration["DataProtection:KeyRingPath"];
 if (string.IsNullOrWhiteSpace(dataProtectionPath))
 {
@@ -125,6 +129,8 @@ dataProtection.ProtectKeysWithCertificate(OAuthCertificateLoader.LoadBase64(
     "Encryption"));
 
 builder.Services.AddControllersWithViews();
+
+// Problem responses include the trace and correlation IDs so failures can be matched to audit and log entries.
 builder.Services.AddProblemDetails(options =>
 {
     options.CustomizeProblemDetails = context =>
@@ -153,6 +159,7 @@ builder.Services.AddGatewayOAuth(
 
 builder.Services.AddGatewayAuthentication(builder.Configuration, gatewayOptions);
 
+// Application services. Scoped lifetimes match per-request database access through GatewayDb.
 builder.Services.AddScoped<SecurityUserService>();
 builder.Services.AddScoped<AppConfigurationService>();
 builder.Services.AddScoped<IClaimsTransformation, DbSecurityClaimsTransformation>();
@@ -161,6 +168,7 @@ builder.Services.AddScoped<IMcpDispatcher, McpDispatcher>();
 
 builder.Services.AddOutboundClients();
 
+// Token cache: SQL Server stores Entra tokens in the EntraTokenCache table so every instance can share them.
 if (databaseProvider == DatabaseProvider.SqlServer)
 {
     builder.Services.AddDistributedSqlServerCache(options =>
@@ -193,6 +201,7 @@ builder.Services.AddScoped<McpClient>();
 builder.Services.AddScoped<GatewayService>();
 builder.Services.AddScoped<GatewayErrorAuditor>();
 builder.Services.AddScoped<IHomeDashboardDataService, HomeDashboardDataService>();
+// Realtime dashboard updates (SignalR) and background services for broadcasting, MCP session cleanup, and OAuth registration cleanup.
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<DashboardBroadcastService>();
 builder.Services.AddHostedService<McpSessionPoolSweepService>();
@@ -209,6 +218,7 @@ app.Logger.LogInformation(
     "AzureAd app auth mode selected: {Mode}. Detail: {Detail}",
     azureAdAuthMode,
     azureAdAuthDetail);
+// Middleware order matters: correlation IDs first, then error handling, HTTPS, static files, routing, rate limiting, and finally authentication and authorization.
 app.UseMiddleware<HQ.MCPGateway.Middleware.CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -219,6 +229,8 @@ app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// /health/live: process liveness only, with no checks. /health/ready: runs checks tagged "ready" (database and downstream servers).
 app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
     Predicate = _ => false
@@ -233,6 +245,7 @@ app.MapControllerRoute("default", "{controller=Home}/{action=Index}/{id?}");
 
 app.MapWellKnownEndpoints(gatewayOptions);
 
+// Controls whether schema migrations (or EnsureCreated for SQLite) run during startup. Defaults to true.
 var applyMigrationsOnStartup = builder.Configuration.GetValue("Database:ApplyMigrationsOnStartup", true);
 
 if (applyMigrationsOnStartup)
@@ -247,6 +260,7 @@ if (applyMigrationsOnStartup)
     if (wasClosed)
         await connection.OpenAsync();
 
+    // The transaction holds the SQL Server application lock until commit, so only one instance migrates at a time.
     await using var tx = await db.Database.BeginTransactionAsync();
 
     try

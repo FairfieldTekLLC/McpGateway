@@ -11,14 +11,35 @@ using Microsoft.Identity.Web;
 
 namespace HQ.MCPGateway.Services;
 
+/// <summary>
+/// Resolves named secrets (API keys, client secrets) used when authenticating to downstream MCP servers.
+/// </summary>
+/// <seealso cref="EnvironmentSecretResolver"/>
 public interface ISecretResolver
 {
+    /// <summary>
+    /// Gets the secret value for a logical name.
+    /// </summary>
+    /// <param name="name">The secret reference name.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The secret value.</returns>
     Task<string> GetAsync(string name, CancellationToken ct);
 }
 
-// Environment variables are a development-only resolver. Replace with Key Vault for production.
+/// <summary>
+/// Development-only <see cref="ISecretResolver"/> that reads secrets from environment variables.
+/// </summary>
+/// <remarks>Replace with Azure Key Vault or an equivalent store for production use.</remarks>
+/// <seealso cref="SecretNames"/>
 public sealed class EnvironmentSecretResolver : ISecretResolver
 {
+    /// <summary>
+    /// Reads an environment variable after validating its name against <see cref="SecretNames.IsAllowedEnvironmentVariableName"/>.
+    /// </summary>
+    /// <param name="name">The environment variable name.</param>
+    /// <param name="ct">Cancellation token (not used; the read is synchronous).</param>
+    /// <returns>The secret value.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the name is not allowed or the variable is missing.</exception>
     public Task<string> GetAsync(string name, CancellationToken ct)
     {
         if (!SecretNames.IsAllowedEnvironmentVariableName(name))
@@ -32,8 +53,20 @@ public sealed class EnvironmentSecretResolver : ISecretResolver
     }
 }
 
+/// <summary>
+/// Applies the authentication header required by an <see cref="McpServer"/> to an outbound request.
+/// </summary>
+/// <seealso cref="OutboundAuth"/>
 public interface IOutboundAuth
 {
+    /// <summary>
+    /// Adds credentials to <paramref name="request"/> according to <see cref="McpServer.Authentication"/>.
+    /// </summary>
+    /// <param name="request">The outbound request to modify.</param>
+    /// <param name="server">The downstream server configuration.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <param name="user">The gateway caller, used for delegated (OBO) flows.</param>
+    /// <returns>A task that completes when the header has been applied.</returns>
     Task ApplyAsync(
         HttpRequestMessage request,
         McpServer server,
@@ -41,6 +74,21 @@ public interface IOutboundAuth
         ClaimsPrincipal? user = null);
 }
 
+/// <summary>
+/// Default <see cref="IOutboundAuth"/> implementation. Supports API key, bearer token, OAuth client credentials,
+/// and Entra on-behalf-of (OBO) authentication.
+/// </summary>
+/// <remarks>
+/// Client-credentials tokens are cached in <see cref="IMemoryCache"/>. Entra tokens are obtained through
+/// <see cref="IEntraDelegatedTokenService"/> or <see cref="ITokenAcquisition"/>.
+/// </remarks>
+/// <param name="secrets">Resolves secret references to values.</param>
+/// <param name="factory">Creates the HTTP client used for token requests.</param>
+/// <param name="entraTokens">Gateway-issued Entra token service.</param>
+/// <param name="tokenAcquisition">Microsoft Identity Web token acquisition for cookie-based users.</param>
+/// <param name="environment">Hosting environment; enables token diagnostics in development.</param>
+/// <param name="tokenCache">Cache for client-credentials tokens.</param>
+/// <param name="logger">Logger for diagnostics.</param>
 public sealed class OutboundAuth(
     ISecretResolver secrets,
     IHttpClientFactory factory,
@@ -50,13 +98,24 @@ public sealed class OutboundAuth(
     IMemoryCache tokenCache,
     ILogger<OutboundAuth> logger) : IOutboundAuth
 {
-    // Refresh client-credentials tokens this long before they expire.
+    /// <summary>
+    /// Refresh client-credentials tokens this long before they expire.
+    /// </summary>
     private static readonly TimeSpan TokenExpiryMargin = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Lower bound on how long a client-credentials token is cached.
+    /// </summary>
     private static readonly TimeSpan MinimumTokenCacheLifetime = TimeSpan.FromSeconds(30);
 
-    // Prevent token endpoint stampede for the same client-credentials key.
+    /// <summary>
+    /// Per-key semaphores that prevent a token-endpoint stampede for the same client-credentials key.
+    /// </summary>
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> ClientCredentialsLocks = new(StringComparer.Ordinal);
 
+    /// <inheritdoc />
+    /// <exception cref="InvalidOperationException">Thrown for incomplete or insecure configuration.</exception>
+    /// <exception cref="NotSupportedException">Thrown for unsupported authentication kinds.</exception>
     public async Task ApplyAsync(
         HttpRequestMessage request,
         McpServer server,
@@ -199,6 +258,13 @@ public sealed class OutboundAuth(
         }
     }
 
+    /// <summary>
+    /// Resolves the credential referenced by <see cref="McpServer.CredentialSecretName"/>.
+    /// </summary>
+    /// <param name="s">The downstream server configuration.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The secret value.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when no credential reference is configured.</exception>
     private Task<string> Secret(McpServer s, CancellationToken ct)
     {
         return secrets.GetAsync(

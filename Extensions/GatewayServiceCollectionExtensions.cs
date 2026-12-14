@@ -13,8 +13,23 @@ using System.Threading.Tasks;
 
 namespace HQ.MCPGateway.Extensions;
 
+/// <summary>
+/// Extension methods that register the gateway's OpenIddict authorization server, cookie/OIDC authentication, authorization policies, and outbound HTTP clients.
+/// </summary>
 public static class GatewayServiceCollectionExtensions
 {
+    /// <summary>
+    /// Registers OpenIddict core, server, and validation services for authorization-code and refresh-token flows with PKCE.
+    /// </summary>
+    /// <param name="services">The service collection to configure.</param>
+    /// <param name="gatewayOptions">Gateway options that supply the issuer URL, MCP resource, and registration endpoint.</param>
+    /// <param name="oauthOptions">OAuth options that supply the signing and encryption certificate data.</param>
+    /// <param name="contentRoot">The application content root. Reserved for certificate path resolution.</param>
+    /// <param name="isDevelopment">True when running in the Development environment.</param>
+    /// <returns>The same service collection, to allow chaining.</returns>
+    /// <remarks>
+    /// Access tokens last 30 minutes and refresh tokens last seven days. Resource permissions are ignored, and the MCP scope is registered.
+    /// </remarks>
     public static IServiceCollection AddGatewayOAuth(
         this IServiceCollection services,
         GatewayOptions gatewayOptions,
@@ -76,6 +91,16 @@ public static class GatewayServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Configures cookie authentication with Entra OpenID Connect sign-in, the Gateway.Admin and McpApiAccess authorization policies, and the access-denied path.
+    /// </summary>
+    /// <param name="services">The service collection to configure.</param>
+    /// <param name="configuration">The application configuration. The <c>AzureAd</c> section supplies Entra settings.</param>
+    /// <param name="gatewayOptions">Gateway options. Reserved for future use by this method.</param>
+    /// <returns>The same service collection, to allow chaining.</returns>
+    /// <remarks>
+    /// OIDC uses the authorization-code flow with PKCE, and tokens are not saved in the cookie.
+    /// </remarks>
     public static IServiceCollection AddGatewayAuthentication(
         this IServiceCollection services,
         IConfiguration configuration,
@@ -129,6 +154,11 @@ public static class GatewayServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>
+    /// Registers named HTTP clients for MCP (10 minute timeout), OAuth (15 second timeout), and Microsoft Graph (30 second timeout). Automatic redirects are disabled for MCP and OAuth.
+    /// </summary>
+    /// <param name="services">The service collection to configure.</param>
+    /// <returns>The same service collection, to allow chaining.</returns>
     public static IServiceCollection AddOutboundClients(this IServiceCollection services)
     {
         services.AddHttpClient("mcp", c => c.Timeout = TimeSpan.FromMinutes(10))

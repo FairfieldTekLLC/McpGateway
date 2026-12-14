@@ -10,6 +10,22 @@ namespace HQ.MCPGateway.Controllers;
 
 public sealed partial class OAuthController
 {
+    /// <summary>
+    /// Records the user's consent decision for an OAuth client and resumes the authorization request.
+    /// </summary>
+    /// <param name="decision">The user's choice. Only <c>approve</c> grants consent; any other value denies it.</param>
+    /// <param name="originalParameters">The original OIDC parameters posted from the consent form.</param>
+    /// <returns>
+    /// A redirect back to the authorize endpoint, or a bad request, challenge, or problem result when the
+    /// decision cannot be recorded.
+    /// </returns>
+    /// <remarks>
+    /// Client ID and scopes come from <paramref name="originalParameters"/>, not separate form fields.
+    /// A denial redirects with a <c>consent_denied</c> marker so OpenIddict returns <c>access_denied</c>.
+    /// A duplicate approval is tolerated when a unique-constraint violation is detected.
+    /// </remarks>
+    /// <exception cref="DbUpdateException">Handled internally when persisting the consent grant fails.</exception>
+    /// <seealso cref="Authorize"/>
     [HttpPost("~" + EndpointPaths.OAuthConsent)]
     [ValidateAntiForgeryToken]
     [AllowAnonymous]
@@ -81,6 +97,19 @@ public sealed partial class OAuthController
         return LocalRedirect(EndpointPaths.OAuthAuthorize + BuildQuery(originalParameters));
     }
 
+    /// <summary>
+    /// Displays the signed-in user's active OAuth consent grants.
+    /// </summary>
+    /// <param name="ct">Token that cancels the database query.</param>
+    /// <returns>
+    /// The <c>Consents</c> view populated with <see cref="ConsentManagementViewModel"/>, or a sign-in challenge
+    /// when the user has no resolvable subject.
+    /// </returns>
+    /// <remarks>
+    /// Grants are sorted on the client because <see cref="DateTimeOffset"/> ordering cannot be translated to SQLite.
+    /// Client display names are resolved through <see cref="IOpenIddictApplicationManager"/>, falling back to the client ID.
+    /// </remarks>
+    /// <seealso cref="Consent"/>
     [HttpGet("~" + EndpointPaths.OAuthConsents)]
     [Authorize(AuthenticationSchemes = AuthSchemes.Cookies)]
     public async Task<IActionResult> Consents(CancellationToken ct)
