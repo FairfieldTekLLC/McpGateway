@@ -162,6 +162,27 @@ public sealed class McpController(
                 error = new { code = -32001, message = "Sign-in required for this upstream server. Sign in to the gateway again, then retry." }
             });
         }
+        catch (GatewayPolicyException ex)
+        {
+            // Expected gateway policy rejections: not a server fault, so no -32603.
+            var isAccess = ex.Kind == GatewayPolicyKind.AccessDenied;
+            logger.LogInformation("MCP {Method} rejected ({Kind}) for principal {Principal}", method, ex.Kind, principal);
+            return Ok(new
+            {
+                jsonrpc = "2.0",
+                id = requestId,
+                error = new
+                {
+                    code = isAccess ? -32003 : -32004,
+                    message = ex.Message,
+                    data = new
+                    {
+                        kind = isAccess ? "permission_denied" : "idempotency_conflict",
+                        correlationId = CorrelationId
+                    }
+                }
+            });
+        }
         catch (Exception ex)
         {
             var correlationId = CorrelationId;

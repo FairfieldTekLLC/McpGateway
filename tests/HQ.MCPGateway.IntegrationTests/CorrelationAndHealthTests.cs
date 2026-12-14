@@ -2,12 +2,14 @@ using System.Net;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using HQ.MCPGateway.Data;
 using HQ.MCPGateway.Health;
 using HQ.MCPGateway.Middleware;
 using HQ.MCPGateway.Models;
 using HQ.MCPGateway.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -230,7 +232,8 @@ public sealed class CorrelationAndHealthTests
         await db.DisposeAsync();
 
         var check = new DownstreamServersHealthCheck(db, new StubHttpClientFactory(
-            new StubHttpMessageHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)))));
+            new StubHttpMessageHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)))),
+            new MemoryCache(new MemoryCacheOptions()));
 
         var result = await check.CheckHealthAsync(new HealthCheckContext());
 
@@ -248,8 +251,36 @@ public sealed class CorrelationAndHealthTests
         DbContextOptions<GatewayDb> options, Func<HttpRequestMessage, Task<HttpResponseMessage>> respond)
     {
         await using var db = new GatewayDb(options);
-        var check = new DownstreamServersHealthCheck(db, new StubHttpClientFactory(new StubHttpMessageHandler(respond)));
+        var check = new DownstreamServersHealthCheck(
+            db,
+            new StubHttpClientFactory(new StubHttpMessageHandler(respond)),
+            new MemoryCache(new MemoryCacheOptions()));
         return await check.CheckHealthAsync(new HealthCheckContext());
+    }
+
+    [Fact]
+    public async Task HealthCheck_ReusesCachedResults_WithinLifetime_ForL1()
+    {
+        var options = NewOptions();
+        await SeedServersAsync(options, ("a", "https://a.test/mcp", true));
+
+        var probes = 0;
+        await using var db = new GatewayDb(options);
+        var check = new DownstreamServersHealthCheck(
+            db,
+            new StubHttpClientFactory(new StubHttpMessageHandler(_ =>
+            {
+                Interlocked.Increment(ref probes);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+            })),
+            new MemoryCache(new MemoryCacheOptions()));
+
+        var first = await check.CheckHealthAsync(new HealthCheckContext());
+        var second = await check.CheckHealthAsync(new HealthCheckContext());
+
+        Assert.Equal(HealthStatus.Healthy, first.Status);
+        Assert.Equal(HealthStatus.Healthy, second.Status);
+        Assert.Equal(1, probes);
     }
 
     private static async Task SeedServersAsync(

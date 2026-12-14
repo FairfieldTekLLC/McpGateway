@@ -146,7 +146,7 @@ public sealed class GatewayServiceAuditTests
                 throw new TaskCanceledException("response lost");
             }));
 
-        var retry = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var retry = await Assert.ThrowsAsync<GatewayPolicyException>(() =>
             ExecuteWithKeyAsync(options, toolId, "key-1", () => toolCalls++));
 
         Assert.Equal(1, toolCalls);

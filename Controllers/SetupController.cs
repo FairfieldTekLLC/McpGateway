@@ -62,7 +62,7 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
 
     [HttpPost("certificate/download/{fileName}")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> DownloadCertificate(string fileName, string? password, bool publicKeyOnly, CancellationToken ct)
+    public async Task<IActionResult> DownloadCertificate(string fileName, string? password, CancellationToken ct)
     {
         if (await GuardSetupAvailableAsync(ct) is { } blocked) return blocked;
 
@@ -74,11 +74,8 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
         var path = Path.Combine(AppDataPaths.Root, fileName);
         if (!System.IO.File.Exists(path)) return NotFound();
 
-        if (!publicKeyOnly)
-            return PhysicalFile(path, "application/x-pkcs12", fileName);
-
-        // Entra ID needs only the public certificate (.cer) to verify the client certificate.
-        // The private key is never sent when exporting the public part.
+        // Only the public certificate (.cer) is ever exported. The full PFX, including the
+        // private key, is never sent to the browser. Entra ID needs only the public part.
         try
         {
             using var certificate = X509CertificateLoader.LoadPkcs12FromFile(

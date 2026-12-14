@@ -1,5 +1,6 @@
 using HQ.MCPGateway.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace HQ.MCPGateway.Health;
@@ -14,12 +15,23 @@ namespace HQ.MCPGateway.Health;
 /// </remarks>
 /// <param name="db">The gateway database context used to read enabled <c>McpServer</c> rows.</param>
 /// <param name="httpClientFactory">The factory that creates clients for probing downstream endpoints.</param>
-public sealed class DownstreamServersHealthCheck(GatewayDb db, IHttpClientFactory httpClientFactory) : IHealthCheck
+/// <param name="cache">Cache that holds the most recent probe results for a short interval.</param>
+public sealed class DownstreamServersHealthCheck(
+    GatewayDb db,
+    IHttpClientFactory httpClientFactory,
+    IMemoryCache cache) : IHealthCheck
 {
     /// <summary>
     /// Maximum time allowed for a single downstream probe before it is reported as timed out.
     /// </summary>
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// How long probe results are reused. Anonymous readiness requests within this window do not reach downstream servers (L-1).
+    /// </summary>
+    private static readonly TimeSpan ResultCacheLifetime = TimeSpan.FromSeconds(15);
+
+    private const string CacheKey = "DownstreamServersHealthCheck.Results";
 
     /// <summary>
     /// Loads the enabled servers and probes each one, aggregating the results.
@@ -50,7 +62,7 @@ public sealed class DownstreamServersHealthCheck(GatewayDb db, IHttpClientFactor
         if (servers.Count == 0)
             return HealthCheckResult.Healthy("No enabled downstream servers.");
 
-        var results = await Task.WhenAll(servers.Select(s => ProbeAsync(s.Name, s.Endpoint, cancellationToken)));
+        var results = await GetOrProbeAsync(servers, cancellationToken);
         var failed = results.Where(r => r.Error is not null).ToList();
 
         var data = results.ToDictionary(r => r.Name, r => (object)(r.Error ?? "reachable"));
@@ -60,6 +72,23 @@ public sealed class DownstreamServersHealthCheck(GatewayDb db, IHttpClientFactor
             : HealthCheckResult.Degraded(
                 $"{failed.Count} of {servers.Count} downstream servers are unreachable: {string.Join(", ", failed.Select(f => f.Name))}.",
                 data: data);
+    }
+
+    /// <summary>
+    /// Returns cached probe results when they are fresh for the same server list; otherwise probes every server and caches the result.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Name, string? Error)>> GetOrProbeAsync(
+        List<(string Name, string Endpoint)> servers,
+        CancellationToken ct)
+    {
+        // The key includes the endpoints so a changed server list is never answered from stale results.
+        var key = CacheKey + ":" + string.Join("|", servers.Select(s => s.Name + "=" + s.Endpoint));
+        if (cache.TryGetValue(key, out IReadOnlyList<(string Name, string? Error)>? cached) && cached is not null)
+            return cached;
+
+        var results = await Task.WhenAll(servers.Select(s => ProbeAsync(s.Name, s.Endpoint, ct)));
+        cache.Set(key, (IReadOnlyList<(string Name, string? Error)>)results, ResultCacheLifetime);
+        return results;
     }
 
     /// <summary>

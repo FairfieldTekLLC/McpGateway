@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Models;
+using Microsoft.Extensions.Caching.Distributed;
 
 namespace HQ.MCPGateway.Services;
 
@@ -20,14 +21,20 @@ namespace HQ.MCPGateway.Services;
 /// <param name="responseReader">Parses JSON and SSE responses.</param>
 /// <param name="logger">Logger for session and retry diagnostics.</param>
 /// <param name="callDeadline">Optional per-call timeout. Defaults to 90 seconds when <c>null</c>.</param>
-/// <seealso cref="SweepExpiredSessions"/>
+/// <seealso cref="SweepExpiredSessionsAsync"/>
 public sealed class McpClient(
     IHttpClientFactory factory,
     IOutboundAuth auth,
     IJsonRpcResponseReader responseReader,
     ILogger<McpClient> logger,
-    TimeSpan? callDeadline = null)
+    TimeSpan? callDeadline = null,
+    IDistributedCache? sessionCache = null)
 {
+    /// <summary>
+    /// Shared session store used when available, so sessions survive across replicas.
+    /// When <c>null</c>, the process-local <see cref="SessionPool"/> is used.
+    /// </summary>
+    private readonly IDistributedCache? _sessionCache = sessionCache;
     /// <summary>
     /// MCP protocol version requested during session initialization.
     /// </summary>
@@ -136,7 +143,7 @@ public sealed class McpClient(
         {
             // Reused sessions can be invalidated by downstream restarts/evictions.
             // Remove and recreate once, then retry the call.
-            SessionPool.TryRemove(sessionKey, out _);
+            await RemoveSessionAsync(sessionKey, deadlineToken);
 
             logger.LogInformation(
                 ex,
@@ -193,16 +200,17 @@ public sealed class McpClient(
     /// Removes expired sessions that are never requested again, so the static <see cref="SessionPool"/> cannot grow without bound.
     /// </summary>
     /// <remarks>Intended to be called periodically by <c>McpSessionPoolSweepService</c>.</remarks>
-    public static void SweepExpiredSessions()
+    public static async Task SweepExpiredSessionsAsync(CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
         foreach (var kvp in SessionPool)
         {
+            ct.ThrowIfCancellationRequested();
             if (kvp.Value.ExpiresUtc > now)
                 continue;
 
             var gate = SessionPoolLocks[GetSessionPoolLockIndex(kvp.Key)];
-            gate.Wait();
+            await gate.WaitAsync(ct);
             try
             {
                 if (SessionPool.TryGetValue(kvp.Key, out var current) && current.ExpiresUtc <= now)
@@ -260,13 +268,14 @@ public sealed class McpClient(
         await gate.WaitAsync(ct);
         try
         {
-            if (SessionPool.TryGetValue(sessionKey, out var cached))
+            var cached = await ReadSessionAsync(sessionKey, ct);
+            if (cached is not null)
             {
                 if (cached.ExpiresUtc > DateTimeOffset.UtcNow)
                     return (cached, true);
 
                 // Expired session: remove and close it outside the lock.
-                SessionPool.TryRemove(sessionKey, out _);
+                await RemoveSessionAsync(sessionKey, ct);
                 expired = cached;
             }
         }
@@ -347,7 +356,7 @@ public sealed class McpClient(
         await gate.WaitAsync(ct);
         try
         {
-            SessionPool[sessionKey] = created;
+            await WriteSessionAsync(sessionKey, created, ct);
         }
         finally
         {
@@ -358,7 +367,51 @@ public sealed class McpClient(
     }
 
     /// <summary>
-    /// Sends an HTTP <c>DELETE</c> to close a downstream session. Failures are logged, never thrown.
+    /// Reads a cached session from the distributed store, or from the local pool when none is configured.
+    /// </summary>
+    private async Task<SessionCacheEntry?> ReadSessionAsync(string sessionKey, CancellationToken ct)
+    {
+        if (_sessionCache is null)
+            return SessionPool.TryGetValue(sessionKey, out var local) ? local : null;
+
+        var json = await _sessionCache.GetStringAsync(sessionKey, ct);
+        return json is null ? null : JsonSerializer.Deserialize<SessionCacheEntry>(json);
+    }
+
+    /// <summary>
+    /// Writes a session to the distributed store with an absolute expiry, or to the local pool when none is configured.
+    /// </summary>
+    private async Task WriteSessionAsync(string sessionKey, SessionCacheEntry entry, CancellationToken ct)
+    {
+        if (_sessionCache is null)
+        {
+            SessionPool[sessionKey] = entry;
+            return;
+        }
+
+        await _sessionCache.SetStringAsync(
+            sessionKey,
+            JsonSerializer.Serialize(entry),
+            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = SessionTtl },
+            ct);
+    }
+
+    /// <summary>
+    /// Removes a session from the distributed store, or from the local pool when none is configured.
+    /// </summary>
+    private async Task RemoveSessionAsync(string sessionKey, CancellationToken ct)
+    {
+        if (_sessionCache is null)
+        {
+            SessionPool.TryRemove(sessionKey, out _);
+            return;
+        }
+
+        await _sessionCache.RemoveAsync(sessionKey, ct);
+    }
+
+    /// <summary>
+    /// Sends an HTTP <c>DELETE</c> to close a downstream session.
     /// </summary>
     /// <param name="client">The HTTP client to use.</param>
     /// <param name="server">The downstream server.</param>

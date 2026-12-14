@@ -48,6 +48,10 @@ public sealed partial class OAuthController
         if (string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(clientId))
             return BadRequest("The consent request is missing required identity information.");
 
+        // Only record consent for clients registered with the authorization server (L-3).
+        if (await applications.FindByClientIdAsync(clientId) is null)
+            return BadRequest("The OAuth client is not registered.");
+
         // Resume the authorize endpoint with a denial marker so OpenIddict returns access_denied.
         if (!string.Equals(decision, "approve", StringComparison.Ordinal))
         {

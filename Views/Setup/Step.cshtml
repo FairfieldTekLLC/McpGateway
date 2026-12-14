@@ -66,7 +66,6 @@
                 var clientFile = Model.Values["AzureAd:ClientCertificateFile"];
                 <form method="post" action="/setup/certificate/download/@Uri.EscapeDataString(clientFile)">
                     @Html.AntiForgeryToken()
-                    <input type="hidden" name="publicKeyOnly" value="true" />
                     <label>Client certificate password (used only to export the public key)</label>
                     <input type="password" name="password" autocomplete="off" />
                     <button type="submit" class="secondary">Download public certificate (.cer)</button>

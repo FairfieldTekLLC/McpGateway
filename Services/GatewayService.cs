@@ -167,7 +167,7 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         {
             // The tool is missing, disabled or not granted to this principal: record the denial.
             await RecordDeniedAsync(principal, toolId, ct);
-            throw new InvalidOperationException("Tool not found or access denied.");
+            throw new GatewayPolicyException(GatewayPolicyKind.AccessDenied, "Tool not found or access denied.");
         }
 
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey;
@@ -205,7 +205,7 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
             if (winner is not null)
                 return ReplayOrReject(winner);
 
-            throw new InvalidOperationException("A request with the same idempotency key is already in progress.");
+            throw new GatewayPolicyException(GatewayPolicyKind.IdempotencyConflict, "A request with the same idempotency key is already in progress.");
         }
 
         var requestSent = false;
@@ -373,7 +373,7 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
         var inDoubt = prior.EventCode == EventInDoubt ||
                       prior.OccurredAt < DateTimeOffset.UtcNow - InFlightWindow;
 
-        throw new InvalidOperationException(inDoubt
+        throw new GatewayPolicyException(GatewayPolicyKind.IdempotencyConflict, inDoubt
             ? "The outcome of the earlier request with this idempotency key is unknown; the tool may already have run. " +
               "It was not run again. Verify the result downstream, then use a new idempotency key if a retry is needed."
             : "A request with the same idempotency key is already in progress.");

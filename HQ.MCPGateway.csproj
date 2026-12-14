@@ -34,18 +34,4 @@
 	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
 	  </Content>
 	</ItemGroup>
-	<ItemGroup>
-	  <None Update="encryptionCert-20261211170720.pfx">
-	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-	  </None>
-	  <None Update="HQ-MCPGateway-Entra.pfx">
-		<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-	  </None>
-	  <None Update="AzureEntraCert-20261211165819.pfx">
-		<CopyToOutputDirectory>Always</CopyToOutputDirectory>
-	  </None>
-	  <None Update="signingcert-20261211170652.pfx">
-	    <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-	  </None>
-	</ItemGroup>
 </Project>

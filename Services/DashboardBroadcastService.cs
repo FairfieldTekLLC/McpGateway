@@ -33,6 +33,10 @@ public sealed class DashboardBroadcastService(
         {
             try
             {
+                // Skip the expensive snapshot build when no dashboard clients are connected.
+                if (DashboardHub.ConnectionCount <= 0)
+                    continue;
+
                 using var scope = scopeFactory.CreateScope();
                 var dashboardData = scope.ServiceProvider.GetRequiredService<IHomeDashboardDataService>();
 

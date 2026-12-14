@@ -9,7 +9,7 @@ namespace HQ.MCPGateway.Services;
 /// logged as warnings and do not stop the loop; cancellation during shutdown ends the loop.
 /// </remarks>
 /// <param name="logger">Logger used to report sweep failures.</param>
-/// <seealso cref="McpClient.SweepExpiredSessions"/>
+/// <seealso cref="McpClient.SweepExpiredSessionsAsync"/>
 public sealed class McpSessionPoolSweepService(ILogger<McpSessionPoolSweepService> logger) : BackgroundService
 {
     /// <summary>
@@ -31,7 +31,7 @@ public sealed class McpSessionPoolSweepService(ILogger<McpSessionPoolSweepServic
         {
             try
             {
-                McpClient.SweepExpiredSessions();
+                await McpClient.SweepExpiredSessionsAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
