@@ -282,6 +282,54 @@ namespace HQ.MCPGateway.Migrations
                     b.ToTable("Grants");
                 });
 
+            modelBuilder.Entity("HQ.MCPGateway.Models.GrantAudit", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ActorName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("ActorSubject")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("McpToolId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("NewAllowed")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool?>("PreviousAllowed")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("TargetPrincipalObjectId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<string>("ToolName")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorSubject");
+
+                    b.HasIndex("TargetPrincipalObjectId");
+
+                    b.ToTable("GrantAudits");
+                });
+
             modelBuilder.Entity("HQ.MCPGateway.Models.OAuthConsentGrant", b =>
                 {
                     b.Property<int>("Id")

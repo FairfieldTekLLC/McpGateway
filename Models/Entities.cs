@@ -166,7 +166,40 @@ public class ToolGrant
 }
 
 /// <summary>
-/// An audit record for a gateway action, such as a tool execution or a gateway error. Written by <c>GatewayService</c> and <see cref="Services.GatewayErrorAuditor"/>.
+/// Records a change to a <see cref="ToolGrant"/>: who made it, for whom, and the before/after state.
+/// </summary>
+public class GrantAudit
+{
+    public long Id { get; set; }
+
+    public DateTimeOffset OccurredAt { get; set; } = DateTimeOffset.UtcNow;
+
+    /// <summary>Subject of the administrator who made the change.</summary>
+    [MaxLength(450)]
+    public string ActorSubject { get; set; } = "";
+
+    /// <summary>Display name or email of the administrator at the time of the change.</summary>
+    [MaxLength(200)]
+    public string? ActorName { get; set; }
+
+    /// <summary>Object id of the principal whose access changed.</summary>
+    [MaxLength(450)]
+    public string TargetPrincipalObjectId { get; set; } = "";
+
+    public int McpToolId { get; set; }
+
+    /// <summary>Snapshot of "server / tool" so history survives renames and deletes.</summary>
+    [MaxLength(400)]
+    public string ToolName { get; set; } = "";
+
+    /// <summary>Null when no grant row existed before.</summary>
+    public bool? PreviousAllowed { get; set; }
+
+    public bool NewAllowed { get; set; }
+}
+
+/// <summary>
+/// An audit record for a gateway action, such as a tool execution
 /// </summary>
 public class ExecutionAudit
 {

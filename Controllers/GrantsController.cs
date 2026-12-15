@@ -27,6 +27,50 @@ public sealed class GrantsController(
     }
 
     [HttpGet]
+    [AuthorizeForScopes(ScopeKeySection = "AzureAd:GraphUserReadScope")]
+    public async Task<IActionResult> History(string? principal, string? actor, int page = 1, CancellationToken ct = default)
+    {
+        var options = (await BuildPageAsync(null, null, ct, User)).Principals;
+        const int pageSize = 50;
+        var query = db.GrantAudits.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(principal))
+        {
+            var p = principal.Trim();
+            query = query.Where(a => a.TargetPrincipalObjectId == p);
+        }
+
+        if (!string.IsNullOrWhiteSpace(actor))
+        {
+            var a2 = actor.Trim();
+            query = query.Where(a => a.ActorSubject == a2 || (a.ActorName != null && a.ActorName.Contains(a2)));
+        }
+
+        var total = await query.CountAsync(ct);
+        page = Math.Max(1, page);
+        var rows = await query.OrderByDescending(a => a.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .ToListAsync(ct);
+
+        var subjects = rows.Select(r => r.TargetPrincipalObjectId).Distinct().ToList();
+        var names = await db.SecurityUsers
+            .Where(u => subjects.Contains(u.Subject))
+            .ToDictionaryAsync(u => u.Subject, u => u.DisplayName ?? u.Email ?? u.Subject, ct);
+
+        return View(new GrantHistoryViewModel
+        {
+            Rows = rows,
+            TargetNames = names,
+            Principals = options,
+            Principal = principal,
+            Actor = actor,
+            Page = page,
+            PageSize = pageSize,
+            Total = total
+        });
+    }
+
+    [HttpGet]
     public async Task<IActionResult> SearchPrincipals(string? q, CancellationToken ct)
     {
         var term = q?.Trim();
@@ -102,10 +146,16 @@ public sealed class GrantsController(
 
         var principal = input.PrincipalObjectId.Trim();
 
-        var toolIds = await db.Tools
+        var toolInfos = await db.Tools
             .Where(t => t.Enabled && t.Server.Enabled)
-            .Select(t => t.Id)
+            .Select(t => new { t.Id, Name = t.Server.Name + " / " + t.Name })
             .ToListAsync(ct);
+        var toolIds = toolInfos.Select(t => t.Id).ToList();
+        var toolNames = toolInfos.ToDictionary(t => t.Id, t => t.Name);
+
+        var actorSubject = SecurityUserService.ResolveSubject(User) ?? "unknown";
+        var actorName = User.FindFirstValue("name") ?? User.Identity?.Name;
+        var now = DateTimeOffset.UtcNow;
 
         var requested = input.Tools
             .Where(t => toolIds.Contains(t.McpToolId))
@@ -121,8 +171,10 @@ public sealed class GrantsController(
         {
             var allowed = requested.TryGetValue(toolId, out var v) && v;
 
+            bool? previous = null;
             if (byTool.TryGetValue(toolId, out var grant))
             {
+                previous = grant.Allowed;
                 grant.Allowed = allowed;
             }
             else
@@ -132,6 +184,22 @@ public sealed class GrantsController(
                     McpToolId = toolId,
                     PrincipalObjectId = principal,
                     Allowed = allowed
+                });
+            }
+
+            // Record only real changes; a new row that is denied grants nothing, so skip it.
+            if (previous != allowed && !(previous is null && !allowed))
+            {
+                db.GrantAudits.Add(new GrantAudit
+                {
+                    OccurredAt = now,
+                    ActorSubject = actorSubject,
+                    ActorName = actorName,
+                    TargetPrincipalObjectId = principal,
+                    McpToolId = toolId,
+                    ToolName = toolNames[toolId],
+                    PreviousAllowed = previous,
+                    NewAllowed = allowed
                 });
             }
         }

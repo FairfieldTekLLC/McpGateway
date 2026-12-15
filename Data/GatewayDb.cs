@@ -28,6 +28,11 @@ public sealed class GatewayDb(
     public DbSet<ToolGrant> Grants => Set<ToolGrant>();
 
     /// <summary>
+    ///     Gets the history of tool grant changes.
+    /// </summary>
+    public DbSet<GrantAudit> GrantAudits => Set<GrantAudit>();
+
+    /// <summary>
     ///     Gets execution audit entries.
     /// </summary>
     public DbSet<ExecutionAudit> Audits => Set<ExecutionAudit>();
@@ -92,6 +97,12 @@ public sealed class GatewayDb(
                 x.PrincipalObjectId
             })
             .IsUnique();
+
+        builder.Entity<GrantAudit>(entity =>
+        {
+            entity.HasIndex(x => x.TargetPrincipalObjectId);
+            entity.HasIndex(x => x.ActorSubject);
+        });
 
         builder.Entity<SecurityUser>(entity =>
         {
