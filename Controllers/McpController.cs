@@ -36,7 +36,7 @@ public sealed class McpController(
     /// Maximum accepted request body size. Set to <see cref="long.MaxValue"/> because tool arguments may be very large.
     /// </summary>
     // MCP calls may include very large tool arguments (for example base64 content).
-    private const long McpRequestLimitBytes = long.MaxValue;
+    private const long McpRequestLimitBytes = 4_294_967_295; // IIS maximum; matches web.config maxAllowedContentLength
 
     /// <summary>
     /// Gets the correlation ID for the current request, taken from middleware or the trace identifier.
@@ -68,9 +68,10 @@ public sealed class McpController(
     public async Task<IActionResult> Post([FromBody] JsonElement request, CancellationToken ct)
     {
         if (request.ValueKind != JsonValueKind.Object)
-            return BadRequest();
+            return this.ProblemResult(400, "GATEWAY_INVALID_REQUEST", "The request body must be a JSON object.");
 
-        if (!request.TryGetProperty("id", out var id)) return Accepted(); // notifications
+        if (!request.TryGetProperty("id", out var id))
+                    return Accepted();
         var requestId = id.Clone();
 
         if (!request.TryGetProperty("method", out var m) ||
@@ -80,7 +81,12 @@ public sealed class McpController(
             {
                 jsonrpc = "2.0",
                 id = requestId,
-                error = new { code = -32602, message = "Invalid method." }
+                error = new
+                                {
+                                    code = -32602,
+                                    message = "Invalid method.",
+                                    data = new { kind = "invalid_method", errorCode = "GATEWAY_INVALID_METHOD", correlationId = CorrelationId }
+                                }
             });
 
         var method = m.GetString()!;
@@ -91,18 +97,24 @@ public sealed class McpController(
             {
                 jsonrpc = "2.0",
                 id = requestId,
-                error = new { code = -32602, message = "Missing params." }
+                error = new
+                                {
+                                    code = -32602,
+                                    message = "Missing params.",
+                                    data = new { kind = "missing_params", errorCode = "GATEWAY_MISSING_PARAMS", correlationId = CorrelationId }
+                                }
             });
 
         var principal = SecurityUserService.ResolveSubject(User);
-        if (string.IsNullOrWhiteSpace(principal)) return Unauthorized("User subject is missing.");
+        if (string.IsNullOrWhiteSpace(principal))
+                    return this.ProblemResult(401, "GATEWAY_SUBJECT_MISSING", "User subject is missing.");
 
         try
         {
             // Inside the try so DB failures return a JSON-RPC error with a correlationId instead of HTTP 500.
             var securityUser = await users.UpsertAsync(User, true, ct);
             if (securityUser is null || !securityUser.IsActive)
-                return Unauthorized("User is not active in gateway security.");
+                return this.ProblemResult(401, "GATEWAY_USER_INACTIVE", "User is not active in gateway security.");
 
             object result = method switch
             {
@@ -130,7 +142,7 @@ public sealed class McpController(
                 {
                     code = -32602,
                     message = ex.Message,
-                    data = new { kind = "invalid_argument", parameter = ex.ParamName, correlationId = CorrelationId }
+                    data = new { kind = "invalid_argument", errorCode = "GATEWAY_INVALID_ARGUMENT", parameter = ex.ParamName, correlationId = CorrelationId }
                 }
             });
         }
@@ -147,7 +159,7 @@ public sealed class McpController(
                 {
                     code = -32003,
                     message = "Permission denied.",
-                    data = new { kind = "permission_denied", correlationId = CorrelationId }
+                    data = new { kind = "permission_denied", errorCode = "GATEWAY_PERMISSION_DENIED", correlationId = CorrelationId }
                 }
             });
         }
@@ -164,7 +176,7 @@ public sealed class McpController(
                 {
                     code = -32001,
                     message = "Sign-in required for this upstream server. Sign in to the gateway again, then retry. If this repeats, contact an administrator and provide the correlationId.",
-                    data = new { kind = "sign_in_required", errorType = ex.GetType().Name, correlationId = CorrelationId }
+                    data = new { kind = "sign_in_required", errorCode = "GATEWAY_SIGN_IN_REQUIRED", errorType = ex.GetType().Name, correlationId = CorrelationId }
                 }
             });
         }
@@ -184,6 +196,7 @@ public sealed class McpController(
                     data = new
                     {
                         kind = isAccess ? "permission_denied" : "idempotency_conflict",
+                        errorCode = isAccess ? "GATEWAY_PERMISSION_DENIED" : "GATEWAY_IDEMPOTENCY_CONFLICT",
                         correlationId = CorrelationId
                     }
                 }
@@ -202,7 +215,7 @@ public sealed class McpController(
                 {
                     code = -32603,
                     message = "Tool operation failed. Quote the correlationId when reporting this error.",
-                    data = new { kind = "internal_error", correlationId }
+                    data = new { kind = "internal_error", errorCode = "GATEWAY_INTERNAL_ERROR", correlationId }
                 }
             });
         }

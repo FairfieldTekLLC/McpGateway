@@ -93,7 +93,7 @@ var oauthOptions =
     ?? throw new InvalidOperationException("OAuth options missing.");
 
 // Remove the Kestrel request body size cap (long.MaxValue) so large MCP payloads are not rejected by the server.
-builder.WebHost.ConfigureKestrel(options => { options.Limits.MaxRequestBodySize = long.MaxValue; });
+builder.WebHost.ConfigureKestrel(options => { options.Limits.MaxRequestBodySize = 4_294_967_295; }); // IIS maximum
 
 builder.Services.Configure<FormOptions>(options =>
 {
@@ -136,8 +136,10 @@ builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
     {
         context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
-        if (context.HttpContext.Items.TryGetValue(HQ.MCPGateway.Middleware.CorrelationIdMiddleware.ItemKey, out var correlationId))
-            context.ProblemDetails.Extensions["correlationId"] = correlationId;
+        context.ProblemDetails.Extensions["correlationId"] = HQ.MCPGateway.Middleware.GatewayError.CorrelationIdOf(context.HttpContext);
+        if (!context.ProblemDetails.Extensions.ContainsKey("errorCode"))
+            context.ProblemDetails.Extensions["errorCode"] = HQ.MCPGateway.Middleware.GatewayError.DefaultCode(
+                context.ProblemDetails.Status ?? context.HttpContext.Response.StatusCode);
     };
 });
 builder.Services.AddGatewayOAuthRateLimiting();

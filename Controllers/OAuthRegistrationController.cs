@@ -3,6 +3,7 @@ using System.Text.Json;
 using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Middleware;
 using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -26,6 +27,14 @@ public sealed class OAuthRegistrationController(
     // Dynamic client registration should only accept small JSON payloads.
     private const long RegisterRequestLimitBytes = 16 * 1024; // 16 KB
 
+    private IActionResult RegistrationError(int status, string error, string? description = null)
+    {
+        // RFC 7591 requires "error"; errorCode/correlationId are additive.
+        var extra = new Dictionary<string, object?> { ["error"] = error };
+        if (description is not null) extra["error_description"] = description;
+        return this.ProblemResult(status, error.ToUpperInvariant().Insert(0, "OAUTH_"), description, extra);
+    }
+
     [HttpPost]
     [AllowAnonymous]
     [EnableRateLimiting("OAuthRegistration")]
@@ -36,10 +45,7 @@ public sealed class OAuthRegistrationController(
     {
         // Registration must be explicitly enabled.
         if (!oauthOptions.Value.EnableDynamicRegistration)
-            return StatusCode(403, new
-            {
-                error = "access_denied"
-            });
+            return RegistrationError(403, "access_denied");
 
         var approvedClientIds = oauthOptions.Value.ApprovedClientIds;
         if (approvedClientIds is { Length: > 0 })
@@ -51,10 +57,7 @@ public sealed class OAuthRegistrationController(
                     requestedClientId.GetString()!,
                     StringComparer.OrdinalIgnoreCase))
             {
-                return StatusCode(403, new
-                {
-                    error = "access_denied"
-                });
+                return RegistrationError(403, "access_denied");
             }
         }
 
@@ -65,20 +68,14 @@ public sealed class OAuthRegistrationController(
             !request.TryGetProperty(
                 "redirect_uris", out var redirects) ||
             redirects.ValueKind != JsonValueKind.Array)
-            return BadRequest(new
-            {
-                error = "invalid_redirect_uri"
-            });
+            return RegistrationError(400, "invalid_redirect_uri");
 
         var redirectUris = new List<Uri>();
 
         foreach (var element in redirects.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.String)
-                return BadRequest(new
-                {
-                    error = "invalid_redirect_uri"
-                });
+                return RegistrationError(400, "invalid_redirect_uri");
 
             var value = element.GetString();
 
@@ -89,12 +86,9 @@ public sealed class OAuthRegistrationController(
                 uri.Scheme != Uri.UriSchemeHttps ||
                 !string.IsNullOrEmpty(uri.Fragment) ||
                 !string.IsNullOrEmpty(uri.UserInfo))
-                return BadRequest(new
-                {
-                    error = "invalid_redirect_uri"
-                });
+                return RegistrationError(400, "invalid_redirect_uri");
 
-            // Require an administrator-approved callback origin.
+            // Require an administrator-approved
             var allowedOrigins = oauthOptions.Value.AllowedRedirectOrigins;
 
             var origin = uri.GetLeftPart(
@@ -103,10 +97,7 @@ public sealed class OAuthRegistrationController(
             if (!allowedOrigins.Contains(
                     origin,
                     StringComparer.OrdinalIgnoreCase))
-                return BadRequest(new
-                {
-                    error = "invalid_redirect_uri"
-                });
+                return RegistrationError(400, "invalid_redirect_uri");
 
             redirectUris.Add(uri);
         }
@@ -114,12 +105,9 @@ public sealed class OAuthRegistrationController(
         if (redirectUris.Count == 0 ||
             redirectUris.Count > 5 ||
             redirectUris.Distinct().Count() != redirectUris.Count)
-            return BadRequest(new
-            {
-                error = "invalid_redirect_uri"
-            });
+            return RegistrationError(400, "invalid_redirect_uri");
 
-        // Bound the number of stored dynamic registrations. The per-address rate limit alone does not
+        // Bound the number
         // cap total growth. Concurrent requests can overshoot slightly; this is a soft limit.
         var maxRegistrations = Math.Max(1, oauthOptions.Value.MaxDynamicRegistrations);
         var existingRegistrations = await db.Set<OpenIddictEntityFrameworkCoreApplication>()
@@ -127,11 +115,7 @@ public sealed class OAuthRegistrationController(
                              a.Properties.Contains(DynamicOAuthRegistrationCleanupService.DynamicRegistrationMarker), ct);
 
         if (existingRegistrations >= maxRegistrations)
-            return StatusCode(503, new
-            {
-                error = "temporarily_unavailable",
-                error_description = "The dynamic client registration limit has been reached."
-            });
+            return RegistrationError(503, "temporarily_unavailable", "The dynamic client registration limit has been reached.");
 
         var clientId = Convert.ToHexString(
                 RandomNumberGenerator.GetBytes(32))

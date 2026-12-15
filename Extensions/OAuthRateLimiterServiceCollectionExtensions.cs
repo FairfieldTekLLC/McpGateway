@@ -1,9 +1,12 @@
+using System.Collections.Concurrent;
 using System.Threading.RateLimiting;
 using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace HQ.MCPGateway.Extensions;
 
@@ -13,7 +16,40 @@ namespace HQ.MCPGateway.Extensions;
 public static class OAuthRateLimiterServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="RateLimitMetrics"/> and the rate limiter with a global concurrency cap of 300 and per-IP policies for registration (20/min), authorization (120/min), and token (60/min) requests.
+    /// Per-policy log throttles. Keys are policy names, so the dictionary stays tiny.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, LogThrottle> LogThrottles = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Allows one log entry per interval and counts the hits skipped in between.
+    /// </summary>
+    private sealed class LogThrottle
+    {
+        private readonly object _sync = new();
+        private long _lastLogTick = long.MinValue;
+        private int _suppressed;
+
+        public bool TryAcquire(long nowTick, long intervalMs, out int suppressed)
+        {
+            lock (_sync)
+            {
+                if (_lastLogTick == long.MinValue || intervalMs <= 0 || nowTick - _lastLogTick >= intervalMs)
+                {
+                    suppressed = _suppressed;
+                    _suppressed = 0;
+                    _lastLogTick = nowTick;
+                    return true;
+                }
+
+                _suppressed++;
+                suppressed = 0;
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Registers <see cref="RateLimitMetrics"/> and the rate limiter, configured from the <c>RateLimiting</c> configuration section. Defaults: global concurrency cap 300; per-IP registration 20/min, authorization 120/min, token 60/min.
     /// </summary>
     /// <param name="services">The service collection to configure.</param>
     /// <returns>The same service collection, to allow chaining.</returns>
@@ -21,14 +57,42 @@ public static class OAuthRateLimiterServiceCollectionExtensions
     {
         services.TryAddSingleton<RateLimitMetrics>();
 
-        services.AddRateLimiter(options =>
+        services.AddOptions<GatewayRateLimitOptions>().BindConfiguration(GatewayRateLimitOptions.SectionName);
+
+        services.AddRateLimiter(_ => { });
+        services.AddOptions<RateLimiterOptions>().Configure<IOptions<GatewayRateLimitOptions>>((options, settingsAccessor) =>
         {
+            var settings = settingsAccessor.Value;
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
             // Count rejections in memory only: writing to the database here would amplify a flood.
             options.OnRejected = (context, _) =>
             {
-                context.HttpContext.RequestServices.GetService<RateLimitMetrics>()?.RecordRejection();
+                var http = context.HttpContext;
+                http.RequestServices.GetService<RateLimitMetrics>()?.RecordRejection();
+
+                // Named policy when the endpoint has one; otherwise the global concurrency limiter rejected it.
+                var policy = http.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName
+                             ?? "global-concurrency";
+                context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter);
+
+                // Log at most once per interval per policy so a flood cannot flood the log; the count of skipped hits is reported.
+                var interval = TimeSpan.FromSeconds(Math.Max(0, settings.LogThrottleSeconds));
+                var throttle = LogThrottles.GetOrAdd(policy, _ => new LogThrottle());
+                if (throttle.TryAcquire(Environment.TickCount64, (long)interval.TotalMilliseconds, out var suppressed))
+                {
+                    http.RequestServices.GetService<ILoggerFactory>()?
+                        .CreateLogger("HQ.MCPGateway.RateLimiter")
+                        .LogWarning(
+                            "Rate limit hit: policy={Policy} method={Method} path={Path} client={Client} retryAfter={RetryAfter} suppressedSinceLastLog={Suppressed}",
+                            policy,
+                            http.Request.Method,
+                            http.Request.Path.Value,
+                            GetClientAddress(http),
+                            retryAfter,
+                            suppressed);
+                }
+
                 return ValueTask.CompletedTask;
             };
 
@@ -39,9 +103,9 @@ public static class OAuthRateLimiterServiceCollectionExtensions
                     partitionKey: "global-concurrency",
                     factory: _ => new ConcurrencyLimiterOptions
                     {
-                        PermitLimit = 300,
+                        PermitLimit = settings.GlobalConcurrency.PermitLimit,
                         QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                        QueueLimit = 0
+                        QueueLimit = settings.GlobalConcurrency.QueueLimit
                     });
             });
 
@@ -53,9 +117,9 @@ public static class OAuthRateLimiterServiceCollectionExtensions
                     partitionKey: $"oauth-register:{ip}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = 20,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0,
+                        PermitLimit = settings.OAuthRegistration.PermitLimit,
+                        Window = TimeSpan.FromSeconds(settings.OAuthRegistration.WindowSeconds),
+                        QueueLimit = settings.OAuthRegistration.QueueLimit,
                         AutoReplenishment = true
                     });
             });
@@ -68,9 +132,9 @@ public static class OAuthRateLimiterServiceCollectionExtensions
                     partitionKey: $"oauth-authorize:{ip}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = 120,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0,
+                        PermitLimit = settings.OAuthAuthorize.PermitLimit,
+                        Window = TimeSpan.FromSeconds(settings.OAuthAuthorize.WindowSeconds),
+                        QueueLimit = settings.OAuthAuthorize.QueueLimit,
                         AutoReplenishment = true
                     });
             });
@@ -85,9 +149,9 @@ public static class OAuthRateLimiterServiceCollectionExtensions
                     partitionKey: $"oauth-token:{ip}",
                     factory: _ => new FixedWindowRateLimiterOptions
                     {
-                        PermitLimit = 60,
-                        Window = TimeSpan.FromMinutes(1),
-                        QueueLimit = 0,
+                        PermitLimit = settings.OAuthToken.PermitLimit,
+                        Window = TimeSpan.FromSeconds(settings.OAuthToken.WindowSeconds),
+                        QueueLimit = settings.OAuthToken.QueueLimit,
                         AutoReplenishment = true
                     });
             });

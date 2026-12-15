@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Middleware;
 using HQ.MCPGateway.Models;
 using HQ.MCPGateway.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -84,7 +85,7 @@ public sealed class GrantsController(
         catch (MicrosoftIdentityWebChallengeUserException)
         {
             // Reloading the Grants page re-challenges the user for the Graph scope.
-            return Unauthorized();
+            return this.ProblemResult(401, "GATEWAY_GRAPH_CONSENT_REQUIRED", "Reload the page to grant directory access.");
         }
         catch (OperationCanceledException)
         {
@@ -93,11 +94,11 @@ public sealed class GrantsController(
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Principal search failed.");
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
-            {
-                error = "directory_lookup_failed",
-                message = "Unable to search Entra directory right now."
-            });
+            return this.ProblemResult(
+                StatusCodes.Status503ServiceUnavailable,
+                "GATEWAY_DIRECTORY_LOOKUP_FAILED",
+                "Unable to search Entra directory right now.",
+                new Dictionary<string, object?> { ["error"] = "directory_lookup_failed" });
         }
     }
 
