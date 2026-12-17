@@ -60,7 +60,6 @@ Focus: making HQ.MCPGateway work with OAuth MCP clients (Open WebUI and Rakazo),
 - **Existing dynamic clients are not updated.** Clients registered before this release (including the earlier Rakazo registration) lack the new permissions. Have the client remove the connection and register again, or delete the old dynamic client rows.
 - **Consent prompt.** Consent grants are keyed on the exact scope string. Users who consented to `mcp` alone will be asked again when a client requests `mcp offline_access`.
 - **Client configuration.** In the MCP client, set authentication to OAuth (for example OAuth 2.1 with dynamic client registration), not "No authentication". With no authentication the client sends no token, and `/mcp` returns `401` with `Error=missing_token`.
-- **Origin allowlist.** Add each client's HTTPS origin (for example `https://openwebui.bfsaul.net` and `https://rakazo.bfsaul.net`) to `OAuth:AllowedRedirectOrigins`, one per line. A restart is needed for the setting to take effect.
 - **Stack traces in audit data.** Audit `ContextJson` can now contain stack traces. If any tool or API returns `ContextJson` to MCP clients (for example `get_log_entry`), review what is exposed.
 
 ## Known Issues
