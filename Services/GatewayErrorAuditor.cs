@@ -23,6 +23,11 @@ public sealed class GatewayErrorAuditor(GatewayDb db, ILogger<GatewayErrorAudito
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Maximum number of stack trace characters stored in the audit context.
+    /// </summary>
+    private const int MaxStackTraceLength = 4000;
+
+    /// <summary>
     /// Persists a failed <see cref="ExecutionAudit"/> row describing a gateway-level error.
     /// </summary>
     /// <remarks>
@@ -45,7 +50,12 @@ public sealed class GatewayErrorAuditor(GatewayDb db, ILogger<GatewayErrorAudito
                 EventCode = eventCode,
                 ErrorType = ex.GetType().Name,
                 CorrelationId = HQ.MCPGateway.Middleware.CorrelationContext.Current,
-                ContextJson = JsonSerializer.Serialize(new { method, message = Truncate(ex.Message, 500) })
+                ContextJson = JsonSerializer.Serialize(new
+                {
+                    method,
+                    message = Truncate(ex.Message, 500),
+                    stackTrace = Truncate(ex.StackTrace ?? string.Empty, MaxStackTraceLength)
+                })
             };
 
             db.Audits.Add(audit);

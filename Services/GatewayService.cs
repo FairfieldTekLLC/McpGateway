@@ -232,7 +232,7 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
             audit.ErrorType = ex.GetType().Name;
             audit.DurationMs = (long)Stopwatch.GetElapsedTime(callStarted).TotalMilliseconds;
             audit.UpstreamResponded = UpstreamResponded(ex);
-
+            audit.ContextJson = BuildFailureContext(ex);
             if (requestSent && !IsDefinitiveFailure(ex))
             {
                 // The request left the gateway and no definitive answer came back (timeout, cancellation,
@@ -306,6 +306,22 @@ public sealed class GatewayService(GatewayDb db, McpClient client)
     {
         var id = FindCorrelationId(result, 0);
         return id is null ? null : JsonSerializer.Serialize(new { downstreamCorrelationId = id });
+    }
+
+    /// <summary>
+    /// Builds the audit context for a failed downstream call: exception message and stack trace, both truncated.
+    /// </summary>
+    private static string BuildFailureContext(Exception ex)
+    {
+        static string Cap(string? value, int max) =>
+            string.IsNullOrEmpty(value) ? string.Empty : value.Length <= max ? value : value[..max];
+
+        return JsonSerializer.Serialize(new
+        {
+            message = Cap(ex.Message, 500),
+            innerMessage = Cap(ex.InnerException?.Message, 500),
+            stackTrace = Cap(ex.StackTrace, 4000)
+        });
     }
 
     /// <summary>

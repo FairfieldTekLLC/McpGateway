@@ -1,6 +1,7 @@
 using HQ.MCPGateway.Configuration;
 using HQ.MCPGateway.Constants;
 using HQ.MCPGateway.Data;
+using HQ.MCPGateway.Services;
 using HQ.MCPGateway.Setup;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Identity.Web;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenIddict.Server;
+using OpenIddict.Validation;
 using System.Threading.Tasks;
 
 namespace HQ.MCPGateway.Extensions;
@@ -80,12 +82,22 @@ public static class GatewayServiceCollectionExtensions
                 options.UseAspNetCore()
                     .EnableAuthorizationEndpointPassthrough()
                     .EnableTokenEndpointPassthrough();
+
+                // Log every authorization and token rejection.
+                options.AddEventHandler<OpenIddictServerEvents.ApplyAuthorizationResponseContext>(builder =>
+                    builder.UseSingletonHandler<OpenIddictRejectionLogger>());
+                options.AddEventHandler<OpenIddictServerEvents.ApplyTokenResponseContext>(builder =>
+                    builder.UseSingletonHandler<OpenIddictRejectionLogger>());
             })
             .AddValidation(options =>
             {
                 options.UseLocalServer();
                 options.AddAudiences(gatewayOptions.McpResource);
                 options.UseAspNetCore();
+
+                // Log every rejected MCP access token / missing-token challenge.
+                options.AddEventHandler<OpenIddictValidationEvents.ProcessChallengeContext>(builder =>
+                    builder.UseSingletonHandler<OpenIddictRejectionLogger>());
             });
 
         return services;

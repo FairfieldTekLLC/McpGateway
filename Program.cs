@@ -227,6 +227,38 @@ app.Logger.LogInformation(
 // Middleware order matters: correlation IDs first, then error handling, HTTPS, static files, routing, rate limiting, and finally authentication and authorization.
 app.UseMiddleware<HQ.MCPGateway.Middleware.CorrelationIdMiddleware>();
 app.UseExceptionHandler();
+// RFC 9728: ensure 401 responses from the MCP endpoint carry resource_metadata in WWW-Authenticate,
+// regardless of how the underlying authentication handler built the challenge.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/" + HQ.MCPGateway.Constants.EndpointPaths.McpRoute))
+    {
+        context.Response.OnStarting(() =>
+        {
+            if (context.Response.StatusCode == StatusCodes.Status401Unauthorized)
+            {
+                var metadataUrl = gatewayOptions.BaseUrl.TrimEnd('/')
+                    + HQ.MCPGateway.Constants.EndpointPaths.WellKnownOAuthProtectedResourceMcp;
+                var existing = context.Response.Headers.WWWAuthenticate.ToString();
+
+                if (string.IsNullOrWhiteSpace(existing))
+                {
+                    context.Response.Headers.WWWAuthenticate = $"Bearer resource_metadata=\"{metadataUrl}\"";
+                }
+                else if (!existing.Contains("resource_metadata", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Response.Headers.WWWAuthenticate = existing.Contains(' ')
+                        ? $"{existing}, resource_metadata=\"{metadataUrl}\""
+                        : $"{existing} resource_metadata=\"{metadataUrl}\"";
+                }
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    await next();
+});
 app.UseStatusCodePages();
 if (!app.Environment.IsDevelopment()) app.UseHsts();
 app.UseHttpsRedirection();

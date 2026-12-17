@@ -34,6 +34,99 @@ public sealed class ConfigurationController(
     private const int BlankRowCount = 5;
 
     /// <summary>
+    /// Key shown as a single multi-line field. Stored as one row per origin (<c>OAuth:AllowedRedirectOrigins:0</c>, <c>:1</c>, ...).
+    /// </summary>
+    private const string MultiValueKey = "OAuth:AllowedRedirectOrigins:0";
+
+    private const string MultiValuePrefix = "OAuth:AllowedRedirectOrigins:";
+
+    private static bool IsMultiValueIndexKey(string? key) =>
+        key is not null &&
+        key.StartsWith(MultiValuePrefix, StringComparison.OrdinalIgnoreCase) &&
+        int.TryParse(key.AsSpan(MultiValuePrefix.Length), out var index) &&
+        index >= 0;
+
+    private static int MultiValueIndex(string key) => int.Parse(key.AsSpan(MultiValuePrefix.Length));
+
+    /// <summary>
+    /// Merges the indexed AllowedRedirectOrigins rows into one row whose value has one origin per line.
+    /// </summary>
+    private static List<ConfigurationRow> CollapseMultiValueRows(List<ConfigurationRow> rows)
+    {
+        var indexed = rows
+            .Where(r => IsMultiValueIndexKey(r.Key))
+            .OrderBy(r => MultiValueIndex(r.Key))
+            .ToList();
+
+        if (indexed.Count == 0) return rows;
+
+        var merged = new ConfigurationRow
+        {
+            Key = MultiValueKey,
+            Value = string.Join("\r\n", indexed.Select(r => r.Value ?? string.Empty)),
+            Source = indexed[0].Source
+        };
+
+        var result = new List<ConfigurationRow>(rows.Count);
+        var inserted = false;
+        foreach (var row in rows)
+        {
+            if (!IsMultiValueIndexKey(row.Key)) { result.Add(row); continue; }
+            if (inserted) continue;
+            result.Add(merged);
+            inserted = true;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Splits the multi-line AllowedRedirectOrigins value into indexed rows and deletes stale higher-index rows.
+    /// </summary>
+    private static List<ConfigurationRow> ExpandMultiValueRows(
+        IEnumerable<ConfigurationRow> posted,
+        IEnumerable<ConfigurationRow> existing)
+    {
+        var result = new List<ConfigurationRow>();
+        ConfigurationRow? multi = null;
+
+        foreach (var row in posted)
+        {
+            if (string.Equals(row.Key?.Trim(), MultiValueKey, StringComparison.OrdinalIgnoreCase))
+                multi ??= row;
+            else
+                result.Add(row);
+        }
+
+        if (multi is null) return result;
+
+        var origins = multi.Delete
+            ? []
+            : (multi.Value ?? string.Empty)
+                .Split(['\r', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        for (var i = 0; i < origins.Count; i++)
+        {
+            result.Add(new ConfigurationRow
+            {
+                Key = MultiValuePrefix + i,
+                Value = origins[i],
+                Source = multi.Source
+            });
+        }
+
+        // Remove rows that previously existed at indexes no longer used.
+        foreach (var old in existing.Where(r => IsMultiValueIndexKey(r.Key) && MultiValueIndex(r.Key) >= origins.Count))
+        {
+            result.Add(new ConfigurationRow { Key = old.Key, Source = old.Source, Delete = true });
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// Handles <c>GET</c> requests for the configuration page. Loads all stored rows, appends
     /// <see cref="BlankRowCount"/> blank rows, and populates restart and notice banners from <see cref="TempData"/>.
     /// </summary>
@@ -45,7 +138,7 @@ public sealed class ConfigurationController(
     {
         var model = new ConfigurationPageModel
         {
-            Rows = await configuration.GetRowsAsync(ct),
+            Rows = CollapseMultiValueRows(await configuration.GetRowsAsync(ct)),
             CertificateFiles = GetCertificateFiles(),
             RestartRequired = TempData["RestartRequired"] is true,
             Notice = TempData["Notice"] as string,
@@ -76,7 +169,10 @@ public sealed class ConfigurationController(
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Save([FromForm] ConfigurationPageModel form, CancellationToken ct)
     {
-        var errors = AppConfigurationService.ValidateRows(form.Rows);
+        var existingRows = await configuration.GetRowsAsync(ct);
+        var rowsToSave = ExpandMultiValueRows(form.Rows, existingRows);
+
+        var errors = AppConfigurationService.ValidateRows(rowsToSave);
         if (errors.Count > 0)
         {
             form.Errors = errors;
@@ -87,7 +183,7 @@ public sealed class ConfigurationController(
         }
 
         var actor = User.ResolveObjectIdOrNull() ?? User.Identity?.Name ?? "unknown";
-        var (changedKeys, warnings) = await configuration.SaveAsync(form.Rows, actor, ct);
+        var (changedKeys, warnings) = await configuration.SaveAsync(rowsToSave, actor, ct);
 
         if (changedKeys.Count > 0)
             TempData["RestartRequired"] = true;

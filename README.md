@@ -54,6 +54,16 @@ This README reflects the current implementation in the repository, including rec
 - Rate-limited registration policy (`OAuthRegistration`).
 - Dynamic clients tagged in OpenIddict application properties.
 - Background cleanup service removes stale, never-used dynamic registrations.
+- Dynamic clients are granted the `authorization_code` and `refresh_token` grants, the `mcp` and `offline_access` scopes, and PKCE is required.
+
+### Supported MCP clients
+- **Open WebUI**
+- **Rakazo**
+
+Both connect through OAuth 2.0 authorization code flow with PKCE using dynamic client registration:
+- Add each client's HTTPS callback origin (for example `https://rakazo.bfsaul.net`) to `OAuth:AllowedRedirectOrigins`, one origin per line on the Configuration page.
+- Unauthenticated `/mcp` requests return `401` with a `WWW-Authenticate: Bearer resource_metadata="..."` header that points to `/.well-known/oauth-protected-resource/mcp`, so clients can discover the authorization server.
+- Clients may request the `mcp` and `offline_access` scopes. `offline_access` enables refresh tokens.
 
 ### Rate limiting
 - Policy-based rate limiting enabled.

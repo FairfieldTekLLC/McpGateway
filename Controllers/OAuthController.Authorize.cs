@@ -134,8 +134,10 @@ public sealed partial class OAuthController
 
         var requestedScopes = request.GetScopes().ToArray();
 
-        // Only the MCP scope is currently supported.
-        if (requestedScopes.Any(scope => scope != McpConstants.Scope))
+        // Only the MCP scope and offline_access (refresh tokens) are supported.
+        if (requestedScopes.Any(scope =>
+                scope != McpConstants.Scope &&
+                scope != "offline_access"))
             return OAuthError(
                 Errors.InvalidScope,
                 "An unsupported OAuth scope was requested.");

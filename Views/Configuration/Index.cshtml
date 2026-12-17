@@ -105,7 +105,12 @@
                     }
                     else
                     {
-                        <textarea asp-for="Rows[i].Value" class="config-value" rows="1"></textarea>
+                        var isMultiLine = string.Equals(row.Key, "OAuth:AllowedRedirectOrigins:0", StringComparison.OrdinalIgnoreCase);
+                        <textarea asp-for="Rows[i].Value" class="config-value" rows="@(isMultiLine ? 4 : 1)"></textarea>
+                        if (isMultiLine)
+                        {
+                            <small>One origin per line, e.g. https://app.example.com</small>
+                        }
                     }
                 </td>
                 <td>

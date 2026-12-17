@@ -22,7 +22,8 @@ public sealed class OAuthRegistrationController(
     IOpenIddictApplicationManager applications,
     GatewayDb db,
     IOptions<OAuthOptions> oauthOptions,
-    IOptions<GatewayOptions> gatewayOptions) : ControllerBase
+    IOptions<GatewayOptions> gatewayOptions,
+    ILogger<OAuthRegistrationController> logger) : ControllerBase
 {
     // Dynamic client registration should only accept small JSON payloads.
     private const long RegisterRequestLimitBytes = 16 * 1024; // 16 KB
@@ -33,6 +34,31 @@ public sealed class OAuthRegistrationController(
         var extra = new Dictionary<string, object?> { ["error"] = error };
         if (description is not null) extra["error_description"] = description;
         return this.ProblemResult(status, error.ToUpperInvariant().Insert(0, "OAUTH_"), description, extra);
+    }
+
+    private const int MaxLoggedRedirectUriLength = 512;
+
+    /// <summary>
+    /// Logs a rejected redirect URI (and only the URI and reason), then returns the invalid_redirect_uri error.
+    /// </summary>
+    private IActionResult RejectRedirectUri(string? redirectUri, string reason)
+    {
+        var logged = redirectUri is null
+            ? null
+            : redirectUri.Length > MaxLoggedRedirectUriLength
+                ? redirectUri[..MaxLoggedRedirectUriLength]
+                : redirectUri;
+
+        // Strip control characters to prevent log forging.
+        if (logged is not null)
+            logged = new string(logged.Where(c => !char.IsControl(c)).ToArray());
+
+        logger.LogWarning(
+            "OAuth dynamic registration rejected. RedirectUri={RedirectUri} Reason={Reason}",
+            logged,
+            reason);
+
+        return RegistrationError(400, "invalid_redirect_uri");
     }
 
     [HttpPost]
@@ -68,25 +94,31 @@ public sealed class OAuthRegistrationController(
             !request.TryGetProperty(
                 "redirect_uris", out var redirects) ||
             redirects.ValueKind != JsonValueKind.Array)
-            return RegistrationError(400, "invalid_redirect_uri");
+            return RejectRedirectUri(null, "redirect_uris_missing_or_not_array");
 
         var redirectUris = new List<Uri>();
 
         foreach (var element in redirects.EnumerateArray())
         {
             if (element.ValueKind != JsonValueKind.String)
-                return RegistrationError(400, "invalid_redirect_uri");
+                return RejectRedirectUri(null, "redirect_uri_not_string");
 
             var value = element.GetString();
 
             if (!Uri.TryCreate(
                     value,
                     UriKind.Absolute,
-                    out var uri) ||
-                uri.Scheme != Uri.UriSchemeHttps ||
-                !string.IsNullOrEmpty(uri.Fragment) ||
-                !string.IsNullOrEmpty(uri.UserInfo))
-                return RegistrationError(400, "invalid_redirect_uri");
+                    out var uri))
+                return RejectRedirectUri(value, "not_absolute_uri");
+
+            if (uri.Scheme != Uri.UriSchemeHttps)
+                return RejectRedirectUri(value, "scheme_not_https");
+
+            if (!string.IsNullOrEmpty(uri.Fragment))
+                return RejectRedirectUri(value, "contains_fragment");
+
+            if (!string.IsNullOrEmpty(uri.UserInfo))
+                return RejectRedirectUri(value, "contains_user_info");
 
             // Require an administrator-approved
             var allowedOrigins = oauthOptions.Value.AllowedRedirectOrigins;
@@ -97,15 +129,19 @@ public sealed class OAuthRegistrationController(
             if (!allowedOrigins.Contains(
                     origin,
                     StringComparer.OrdinalIgnoreCase))
-                return RegistrationError(400, "invalid_redirect_uri");
+                return RejectRedirectUri(value, "origin_not_allowed");
 
             redirectUris.Add(uri);
         }
 
-        if (redirectUris.Count == 0 ||
-            redirectUris.Count > 5 ||
-            redirectUris.Distinct().Count() != redirectUris.Count)
-            return RegistrationError(400, "invalid_redirect_uri");
+        if (redirectUris.Count == 0)
+            return RejectRedirectUri(null, "no_redirect_uris");
+
+        if (redirectUris.Count > 5)
+            return RejectRedirectUri(null, "too_many_redirect_uris");
+
+        if (redirectUris.Distinct().Count() != redirectUris.Count)
+            return RejectRedirectUri(null, "duplicate_redirect_uris");
 
         // Bound the number
         // cap total growth. Concurrent requests can overshoot slightly; this is a soft limit.
@@ -145,8 +181,15 @@ public sealed class OAuthRegistrationController(
         descriptor.Permissions.Add(
             Permissions.GrantTypes.AuthorizationCode);
 
+        // Allow refresh tokens so clients can keep their MCP connection alive.
+        descriptor.Permissions.Add(
+            Permissions.GrantTypes.RefreshToken);
+
         descriptor.Permissions.Add(
             Permissions.ResponseTypes.Code);
+
+        descriptor.Permissions.Add(
+            Scopes.OfflineAccess);
 
         descriptor.Permissions.Add(
             Permissions.Prefixes.Scope + McpConstants.Scope);
@@ -168,7 +211,8 @@ public sealed class OAuthRegistrationController(
             redirect_uris = redirectUris.Select(x => x.AbsoluteUri).ToArray(),
             grant_types = new[]
             {
-                "authorization_code"
+                "authorization_code",
+                "refresh_token"
             },
             response_types = new[]
             {
