@@ -59,6 +59,11 @@ public sealed class GatewayDb(
     public DbSet<TokenLease> TokenLeases => Set<TokenLease>();
 
     /// <summary>
+    ///     Gets recorded exceptions (table <c>exceptions</c>).
+    /// </summary>
+    public DbSet<ExceptionRecord> Exceptions => Set<ExceptionRecord>();
+
+    /// <summary>
     /// Configures table names, keys, indexes, length limits, and value conversions for all entities.
     /// </summary>
     /// <param name="builder">The model builder used to configure the entity mappings.</param>
@@ -71,6 +76,14 @@ public sealed class GatewayDb(
             entity.ToTable("AppSettings");
             entity.HasKey(x => x.Key);
             entity.Property(x => x.Key).HasMaxLength(450);
+        });
+
+        builder.Entity<ExceptionRecord>(entity =>
+        {
+            entity.ToTable("exceptions");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => x.OccurredUtc);
+            entity.HasIndex(x => x.CorrelationId);
         });
 
         builder.Entity<TokenLease>(entity =>

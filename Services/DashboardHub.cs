@@ -1,3 +1,5 @@
+using HQ.MCPGateway.Constants;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 
 namespace HQ.MCPGateway.Services;
@@ -10,6 +12,7 @@ namespace HQ.MCPGateway.Services;
 /// <see cref="DashboardBroadcastService"/>, with a payload of type <see cref="HQ.MCPGateway.Models.HomeDashboardUpdateDto"/>.
 /// The hub tracks open connections so the broadcaster can skip work when nobody is listening.
 /// </remarks>
+[Authorize(Policy = AuthorizationPolicies.GatewayAdmin)]
 public sealed class DashboardHub : Hub
 {
     private static int _connectionCount;

@@ -5,6 +5,7 @@ using HQ.MCPGateway.Services;
 using HQ.MCPGateway.Setup;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Identity.Web;
@@ -141,6 +142,12 @@ public static class GatewayServiceCollectionExtensions
 
         services.AddAuthorization(options =>
         {
+            // Any endpoint without its own [Authorize]/[AllowAnonymous] requires a signed-in user.
+            // Uses the default scheme (cookies); unauthenticated browsers are challenged to Entra.
+            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+
             options.AddPolicy(AuthorizationPolicies.GatewayAdmin, policy =>
             {
                 policy.RequireAuthenticatedUser();

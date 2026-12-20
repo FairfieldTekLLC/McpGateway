@@ -205,6 +205,7 @@ builder.Services.AddScoped<EntraDirectoryService>();
 builder.Services.AddScoped<McpClient>();
 builder.Services.AddScoped<GatewayService>();
 builder.Services.AddScoped<GatewayErrorAuditor>();
+builder.Services.AddHostedService<HQ.MCPGateway.Services.ExceptionCaptureService>();
 builder.Services.AddScoped<IHomeDashboardDataService, HomeDashboardDataService>();
 // Realtime dashboard updates (SignalR) and background services for broadcasting, MCP session cleanup, and OAuth registration cleanup.
 builder.Services.AddSignalR();
