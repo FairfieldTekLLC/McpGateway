@@ -25,13 +25,13 @@ public sealed class OutboundAuthLoadTests
         var handler = new CountingTokenHandler(delayMs: 50);
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var auth = CreateAuth(handler, cache);
-        var server = CreateServer("client-a");
+        var server = CreateServer($"{ClientPrefix}a");
 
         var tasks = Enumerable.Range(0, 100).Select(_ => ApplyAsync(auth, server)).ToArray();
         await Task.WhenAll(tasks);
 
         Assert.Equal(1, handler.TokenRequests);
-        Assert.Equal(0, LockTableCount());
+        Assert.Empty(OwnLockKeys());
     }
 
     [Fact]
@@ -42,12 +42,12 @@ public sealed class OutboundAuthLoadTests
         var auth = CreateAuth(handler, cache);
 
         var tasks = Enumerable.Range(0, 500)
-            .Select(i => ApplyAsync(auth, CreateServer($"client-{i}")))
+            .Select(i => ApplyAsync(auth, CreateServer($"{ClientPrefix}{i}")))
             .ToArray();
         await Task.WhenAll(tasks);
 
         Assert.Equal(500, handler.TokenRequests);
-        Assert.Equal(0, LockTableCount());
+        Assert.Empty(OwnLockKeys());
     }
 
     [Fact]
@@ -56,11 +56,11 @@ public sealed class OutboundAuthLoadTests
         var handler = new CountingTokenHandler(delayMs: 0, fail: true);
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var auth = CreateAuth(handler, cache);
-        var server = CreateServer("client-fail");
+        var server = CreateServer($"{ClientPrefix}fail");
 
         await Assert.ThrowsAnyAsync<Exception>(() => ApplyAsync(auth, server));
 
-        Assert.Equal(0, LockTableCount());
+        Assert.Empty(OwnLockKeys());
     }
 
     private static OutboundAuth CreateAuth(HttpMessageHandler handler, IMemoryCache cache)
@@ -98,12 +98,30 @@ public sealed class OutboundAuthLoadTests
         await auth.ApplyAsync(request, server, CancellationToken.None);
     }
 
-    private static int LockTableCount()
+    /// <summary>
+    ///     Client IDs used by this class all start with this prefix. The lock table is process-wide static state that
+    ///     other test classes also populate when they run in parallel, so assertions look only at keys that belong to
+    ///     this class instead of requiring the whole table to be empty.
+    /// </summary>
+    private const string ClientPrefix = "lockload-";
+
+    private static string[] OwnLockKeys()
     {
-        var field = typeof(OutboundAuth).GetField("ClientCredentialsLocks",
-            BindingFlags.NonPublic | BindingFlags.Static)
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var locks = typeof(OutboundAuth).GetField("ClientCredentialsLocks", flags)
             ?? throw new InvalidOperationException("ClientCredentialsLocks field not found.");
-        return ((IDictionary)field.GetValue(null)!).Count;
+        var sync = typeof(OutboundAuth).GetField("ClientCredentialsLocksSync", flags)
+            ?? throw new InvalidOperationException("ClientCredentialsLocksSync field not found.");
+
+        var table = (IDictionary)locks.GetValue(null)!;
+
+        // Take the same lock the production code uses so the snapshot is not torn by concurrent writers.
+        lock (sync.GetValue(null)!)
+        {
+            return table.Keys.Cast<string>()
+                .Where(key => key.Contains($"|{ClientPrefix}", StringComparison.Ordinal))
+                .ToArray();
+        }
     }
 
     private sealed class CountingTokenHandler(int delayMs, bool fail = false) : HttpMessageHandler

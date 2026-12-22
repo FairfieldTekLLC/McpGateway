@@ -4,6 +4,8 @@ This document is a full, end-to-end setup guide for **HQ.MCPGateway** in a new e
 
 It covers:
 - infrastructure prerequisites
+- first-run setup wizard and the `ConfigComplete` flag
+- trusted proxy (forwarded headers) configuration
 - database and migrations
 - Microsoft Entra app setup
 - certificates (OpenIddict + Data Protection + optional AzureAd client certificate)
@@ -56,6 +58,43 @@ From solution root:
 3. Ensure `HQ.MCPGateway` is startup project
 
 > The app runs EF migrations automatically at startup (`Database.Migrate()`), so DB credentials must permit schema updates.
+
+## 3.1) First-run setup wizard and `ConfigComplete`
+
+On first start, the gateway validates its settings and the database connection. If anything is missing it starts a temporary setup wizard at `/setup` (every other path redirects there). The wizard is anonymous, so run first-time setup on a private network or behind a firewall until it is finished.
+
+1. Start the app and browse to `/setup`.
+2. Complete each step (database, Entra, certificates, gateway URLs). Values are saved as you go.
+3. When every step validates, the wizard writes `"ConfigComplete": true` to the **data-folder** `appsettings.json`, shows the Complete page, and the gateway starts in the same process (no restart needed).
+
+**Data folder** (where the wizard writes its `appsettings.json`):
+- `HQ_MCPGATEWAY_DATA_PATH` environment variable, if set
+- Linux: `/var/lib/HQ.MCPGateway`
+- Windows: the common application-data folder (for example `C:\ProgramData\HQ.MCPGateway`), falling back to the per-user folder
+
+The process needs read/write access to this folder. If the flag cannot be written, the wizard shows an error and does not finish.
+
+**Once `ConfigComplete` is `true`:**
+- `/setup` returns 404, even if the database is down or settings are invalid.
+- Startup skips the wizard and the database check. If the database is unavailable the gateway starts degraded or fails on its own; it never re-opens the wizard.
+
+**To re-run the wizard** (for example to change the database), stop the app and set `"ConfigComplete": false` (or delete the line) in the data-folder `appsettings.json`, then start it again. The flag can also be set by any other configuration source, such as an environment variable `ConfigComplete=true`.
+
+**Containers:** mount the data folder as a persistent volume, or the flag is lost on restart and the wizard re-opens.
+
+### 3.2) Trusted proxies (required behind a load balancer or reverse proxy)
+
+The gateway ignores `X-Forwarded-For` / `X-Forwarded-Proto` unless the request comes from a trusted proxy. Rate limits use the real client address, so without this every user appears to come from the proxy. Set, in `appsettings.json`, the data-folder `appsettings.json` or environment variables:
+
+```json
+"ForwardedHeaders": {
+  "KnownProxies": [ "10.0.0.5" ],
+  "KnownNetworks": [ "10.0.1.0/24" ],
+  "ForwardLimit": 1
+}
+```
+
+An invalid IP or CIDR entry stops startup with an error naming the entry. With no proxies listed, forwarded headers are ignored and the direct connection address is used.
 
 ---
 
@@ -286,6 +325,17 @@ If a previously missing tool reappears, it is re-enabled automatically.
 
 ---
 
+## 10.1) Downstream sign-in page (Connections)
+
+Signed-in users can open **Connections** (`/Connections`) to see every enabled MCP server with its website URL.
+
+- Servers using **Entra OBO** with a scope show a **Re-authenticate** button. It starts a Microsoft sign-in (with account selection) for that server's scope and returns to the page. Use it when a tool call reports that sign-in is required.
+- Servers using API key, bearer token or client credentials show "Managed by the gateway" and have no button; those credentials are held by the gateway.
+- The page is open to every signed-in user and shows server URLs. To limit it to admins, change the `[Authorize]` on `ConnectionsController` to the `GatewayAdmin` policy.
+- The delegated scope must be consented in Entra (section 6.3).
+
+---
+
 ## 11) Grant tools to users (Tool Grants page)
 
 Workflow now is principal-first:
@@ -376,6 +426,9 @@ If policy changes, implement these at config + runtime enforcement points.
 ## 18) Quick checklist
 
 - [ ] SQL connection string valid
+- [ ] Setup wizard completed and `ConfigComplete` is `true` in the data-folder `appsettings.json`
+- [ ] Data folder writable and persisted (volume in containers)
+- [ ] `ForwardedHeaders` proxies configured if behind a proxy
 - [ ] OpenIddict signing cert available
 - [ ] OpenIddict encryption cert available
 - [ ] Data Protection key path writable

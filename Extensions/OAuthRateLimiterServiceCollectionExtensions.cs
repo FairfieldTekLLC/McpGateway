@@ -161,25 +161,17 @@ public static class OAuthRateLimiterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Resolves the client address used to partition rate limits. The first X-Forwarded-For hop is used when present; otherwise the remote IP is used.
+    /// Resolves the client address used to partition rate limits.
     /// </summary>
     /// <param name="context">The current HTTP request.</param>
     /// <returns>The client address, or <c>unknown-ip</c> when none is available.</returns>
     /// <remarks>
-    /// X-Forwarded-For is trusted only when a reverse proxy sets it, because clients can spoof it.
+    /// Uses <c>Connection.RemoteIpAddress</c> only. <c>UseForwardedHeaders</c> rewrites it from X-Forwarded-For when the
+    /// connection comes from a configured trusted proxy. The raw header is never read here, because clients can spoof it
+    /// to dodge limits or to exhaust another client's limit.
     /// </remarks>
     private static string GetClientAddress(HttpContext context)
     {
-        // If a trusted proxy populates X-Forwarded-For, use the first hop; otherwise fallback to remote IP.
-        var forwarded = context.Request.Headers["X-Forwarded-For"].ToString();
-        if (!string.IsNullOrWhiteSpace(forwarded))
-        {
-            var first = forwarded.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .FirstOrDefault();
-            if (!string.IsNullOrWhiteSpace(first))
-                return first;
-        }
-
         return context.Connection.RemoteIpAddress?.ToString() ?? "unknown-ip";
     }
 }

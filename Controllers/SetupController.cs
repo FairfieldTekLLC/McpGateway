@@ -302,6 +302,19 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
         var remaining = await GetProblemsAsync(await ReadSettingsAsync(ct), ct);
         if (remaining.Count == 0)
         {
+            // Record completion so the wizard stays closed even if validation or the database fails later.
+            // If this cannot be written, do not finish setup: the wizard would stay open to anonymous callers.
+            try
+            {
+                SetupState.MarkComplete(SettingsPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                model.Errors.Add($"Settings were saved, but setup could not be marked complete in {SettingsPath}: {ex.Message} Fix the file permissions and save this step again.");
+                PopulateOptions(model, definition);
+                return View("Step", model);
+            }
+
             // Hand off to the gateway after the completion response has been sent.
             var completion = HttpContext.RequestServices.GetService<SetupCompletion>();
             HttpContext.Response.OnCompleted(() =>
@@ -344,9 +357,15 @@ public sealed class SetupController(IConfiguration configuration, IWebHostEnviro
     private async Task<IReadOnlyDictionary<string, string>> GetProblemsAsync(Func<string, string?> settings, CancellationToken ct) =>
         await SetupValidator.GetProblemsAsync(settings, AppDataPaths.Root, checkDatabase: true, ct);
 
-    // The wizard is hidden (404) once the settings are valid.
-    private async Task<IActionResult?> GuardSetupAvailableAsync(CancellationToken ct) =>
-        (await GetProblemsAsync(await ReadSettingsAsync(ct), ct)).Count == 0 ? NotFound() : null;
+    // The wizard is hidden (404) once setup is marked complete (ConfigComplete), whatever the database state,
+    // and also once the settings validate.
+    private async Task<IActionResult?> GuardSetupAvailableAsync(CancellationToken ct)
+    {
+        if (SetupState.IsComplete(configuration))
+            return NotFound();
+
+        return (await GetProblemsAsync(await ReadSettingsAsync(ct), ct)).Count == 0 ? NotFound() : null;
+    }
 
     private static SetupStepViewModel NewModel(int step, SetupStep definition) => new()
     {

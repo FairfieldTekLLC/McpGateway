@@ -1,0 +1,50 @@
+@using HQ.MCPGateway.Models
+@model IReadOnlyList<HQ.MCPGateway.Controllers.ConnectionsController.ConnectionItem>
+
+<div class="page-header">
+    <h2>MCP server connections</h2>
+</div>
+
+<p>Sign in again to a downstream MCP server if calls report that sign-in is required.</p>
+
+@if (TempData["ConnectionsMessage"] is string message)
+{
+    <p role="status">@message</p>
+}
+
+@if (Model.Count == 0)
+{
+    <p>No MCP servers are enabled.</p>
+}
+else
+{
+    <table>
+        <thead>
+        <tr>
+            <th>Server</th>
+            <th>Website URL</th>
+            <th>Sign-in</th>
+            <th></th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (var s in Model)
+        {
+            <tr>
+                <td>@s.Name</td>
+                <td><a href="@s.Endpoint" target="_blank" rel="noopener noreferrer">@s.Endpoint</a></td>
+                <td>@(s.Authentication == AuthenticationKind.EntraObo ? "Per-user (Entra)" : "Managed by the gateway")</td>
+                <td>
+                    @if (s.Authentication == AuthenticationKind.EntraObo && !string.IsNullOrWhiteSpace(s.Scope))
+                    {
+                        <form asp-action="Reauthenticate" method="post">
+                            <input type="hidden" name="id" value="@s.Id"/>
+                            <button type="submit">Re-authenticate</button>
+                        </form>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}

@@ -38,10 +38,14 @@ builder.Configuration.AddInMemoryCollection(
 
 // First-run setup: validate required settings and database connectivity. If any problem is found, run the
 // setup wizard. When it completes, rebuild the host so the gateway starts in this same process (no restart).
-var startupProblems = await SetupValidator.GetProblemsAsync(
-    key => builder.Configuration[key],
-    AppDataPaths.Root,
-    checkDatabase: true);
+// ConfigComplete=true (written when the wizard finishes) keeps setup closed even if the database is down.
+var setupComplete = SetupState.IsComplete(builder.Configuration);
+var startupProblems = setupComplete
+    ? new Dictionary<string, string>()
+    : await SetupValidator.GetProblemsAsync(
+        key => builder.Configuration[key],
+        AppDataPaths.Root,
+        checkDatabase: true);
 
 if (startupProblems.Count > 0)
 {
@@ -143,6 +147,7 @@ builder.Services.AddProblemDetails(options =>
     };
 });
 builder.Services.AddGatewayOAuthRateLimiting();
+builder.Services.AddGatewayForwardedHeaders(builder.Configuration);
 var databaseProvider = builder.Configuration.GetDatabaseProvider();
 builder.Services.AddDbContext<GatewayDb>(options =>
 {
@@ -226,6 +231,8 @@ app.Logger.LogInformation(
     azureAdAuthMode,
     azureAdAuthDetail);
 // Middleware order matters: correlation IDs first, then error handling, HTTPS, static files, routing, rate limiting, and finally authentication and authorization.
+// Forwarded headers must run first so every later component sees the real client IP and scheme (trusted proxies only).
+app.UseForwardedHeaders();
 app.UseMiddleware<HQ.MCPGateway.Middleware.CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 // RFC 9728: ensure 401 responses from the MCP endpoint carry resource_metadata in WWW-Authenticate,
