@@ -308,7 +308,7 @@ public sealed class GrantsController(
             .Where(t => t.Enabled && t.Server.Enabled)
             .OrderBy(t => t.Server.Name)
             .ThenBy(t => t.Name)
-            .Select(t => new { t.Id, Tool = t.Server.Name + "." + t.Name })
+            .Select(t => new { t.Id, Server = t.Server.Name, Tool = t.Server.Name + "." + t.Name })
             .ToListAsync(ct);
 
         var existingGrants = await db.Grants
@@ -316,9 +316,12 @@ public sealed class GrantsController(
             .ToDictionaryAsync(g => g.McpToolId, g => g.Allowed, ct);
 
         vm.ToolRows = tools
+            .OrderBy(t => t.Server, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(t => t.Tool, StringComparer.OrdinalIgnoreCase)
             .Select(t => new GrantToolRow
             {
                 McpToolId = t.Id,
+                Server = t.Server,
                 Tool = t.Tool,
                 Allowed = selectAll ?? (existingGrants.TryGetValue(t.Id, out var allowed) && allowed)
             })
@@ -331,6 +334,7 @@ public sealed class GrantsController(
                 .Select(t => new GrantToolRow
                 {
                     McpToolId = t.McpToolId,
+                    Server = t.Server,
                     Tool = t.Tool,
                     Allowed = t.Allowed
                 })

@@ -68,20 +68,37 @@
             <button type="submit">Save changes</button>
         </p>
 
+        @{
+            var serverNames = Model.BulkInput.Tools
+                .Select(t => t.Server)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
         <div class="grant-table-wrap">
             <table>
                 <thead>
                 <tr>
-                    <th>Tool</th>
+                    <th>
+                        Tool
+                        <select id="serverFilter" aria-label="Filter by MCP server">
+                            <option value="">All</option>
+                            @foreach (var s in serverNames)
+                            {
+                                <option value="@s">@s</option>
+                            }
+                        </select>
+                    </th>
                     <th>Allowed</th>
                 </tr>
                 </thead>
                 <tbody>
                 @for (var i = 0; i < Model.BulkInput.Tools.Count; i++)
                 {
-                    <tr>
+                    <tr data-server="@Model.BulkInput.Tools[i].Server">
                         <td>
                             @Model.BulkInput.Tools[i].Tool
+                            <input type="hidden" name="Tools[@i].Server" value="@Model.BulkInput.Tools[i].Server"/>
                             <input type="hidden" name="Tools[@i].McpToolId" value="@Model.BulkInput.Tools[i].McpToolId"/>
                             <input type="hidden" name="Tools[@i].Tool" value="@Model.BulkInput.Tools[i].Tool"/>
                         </td>
@@ -95,5 +112,17 @@
         </div>
 
             </form>
+
+    <script>
+        (function () {
+            var f = document.getElementById('serverFilter');
+            if (!f) return;
+            f.addEventListener('change', function () {
+                document.querySelectorAll('#grantBulkForm tbody tr').forEach(function (r) {
+                    r.hidden = f.value !== '' && r.dataset.server !== f.value;
+                });
+            });
+        })();
+    </script>
         }
 

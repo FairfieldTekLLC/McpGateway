@@ -25,6 +25,9 @@ public sealed class GrantToolRow
     /// <summary>Gets or sets the tool display label.</summary>
     public string Tool { get; set; } = "";
 
+    /// <summary>Gets or sets the MCP server name that owns the tool.</summary>
+    public string Server { get; set; } = "";
+
     /// <summary>Gets or sets a value indicating whether the principal may call the tool.</summary>
     public bool Allowed { get; set; }
 }
