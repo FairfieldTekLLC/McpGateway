@@ -11,8 +11,10 @@ namespace HQ.MCPGateway.Controllers;
 /// </summary>
 /// <param name="dashboardData">Service that builds dashboard view models and blocked-tool records.</param>
 /// <seealso cref="HomeDashboardDataService"/>
-[Authorize(Policy = AuthorizationPolicies.GatewayAdmin)]
-public sealed class HomeController(IHomeDashboardDataService dashboardData) : Controller
+[Authorize(AuthenticationSchemes = AuthSchemes.Cookies)]
+public sealed class HomeController(
+    IHomeDashboardDataService dashboardData,
+    IAuthorizationService authorization) : Controller
 {
     /// <summary>
     /// Renders the administrator dashboard page.
@@ -23,6 +25,10 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
     [HttpGet]
     public async Task<IActionResult> Index([FromQuery] string? q, CancellationToken ct)
     {
+        // Regular users have no dashboard; send them to their connections page.
+        if (!(await authorization.AuthorizeAsync(User, AuthorizationPolicies.GatewayAdmin)).Succeeded)
+            return RedirectToAction("Index", "Connections");
+
         var model = await dashboardData.BuildAsync(q, ct);
         return View(model);
     }
@@ -35,6 +41,7 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
     /// <returns>An <see cref="OkObjectResult"/> containing connection, error, latency, payload, health, user, chart, and activity data.</returns>
     /// <seealso cref="HomeDashboardDataService.ToUpdateDto"/>
     [HttpGet("/api/dashboard")]
+    [Authorize(Policy = AuthorizationPolicies.GatewayAdmin)]
     public async Task<IActionResult> Dashboard([FromQuery] string? q, CancellationToken ct)
     {
         var model = await dashboardData.BuildAsync(q, ct);
@@ -86,6 +93,7 @@ public sealed class HomeController(IHomeDashboardDataService dashboardData) : Co
     /// <param name="ct">Token that cancels the query.</param>
     /// <returns>An <see cref="OkObjectResult"/> containing timestamp, user, server, tool, action, and error code for each row.</returns>
     [HttpGet("/api/dashboard/blocked-tools")]
+    [Authorize(Policy = AuthorizationPolicies.GatewayAdmin)]
     public async Task<IActionResult> BlockedTools([FromQuery] int take = 100, CancellationToken ct = default)
     {
         var rows = await dashboardData.GetBlockedToolRecordsAsync(take, ct);

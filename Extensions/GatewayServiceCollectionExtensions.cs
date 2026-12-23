@@ -13,6 +13,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using OpenIddict.Server;
 using OpenIddict.Validation;
 using System.Threading.Tasks;
+using Microsoft.Identity.Web.TokenCacheProviders.Distributed;
 
 namespace HQ.MCPGateway.Extensions;
 
@@ -62,6 +63,10 @@ public static class GatewayServiceCollectionExtensions
 
                 options.SetAccessTokenLifetime(TimeSpan.FromMinutes(30));
                 options.SetRefreshTokenLifetime(TimeSpan.FromDays(7));
+
+                // Tolerate client retries / concurrent refreshes so a reused refresh token
+                // does not revoke the whole token chain and force a manual re-sign-in.
+                options.SetRefreshTokenReuseLeeway(TimeSpan.FromMinutes(2));
 
                 var signingCertificate = OAuthCertificateLoader.LoadBase64(
                     oauthOptions.SigningCertificateData, oauthOptions.SigningCertificatePassword, "Signing");
@@ -130,6 +135,14 @@ public static class GatewayServiceCollectionExtensions
                 openIdConnectScheme: AuthSchemes.OpenIdConnect)
             .EnableTokenAcquisitionToCallDownstreamApi()
             .AddDistributedTokenCaches();
+
+        // Keep upstream Entra tokens (including the MSAL refresh token) cached long enough
+        // that sessions survive weekends without a manual re-sign-in.
+        services.Configure<MsalDistributedTokenCacheAdapterOptions>(options =>
+        {
+            options.SlidingExpiration = TimeSpan.FromDays(14);
+            options.AbsoluteExpirationRelativeToNow = TimeSpan.FromDays(90);
+        });
 
         services.Configure<OpenIdConnectOptions>(
             AuthSchemes.OpenIdConnect,

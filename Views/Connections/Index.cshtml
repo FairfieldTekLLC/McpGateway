@@ -18,6 +18,13 @@
 }
 else
 {
+    @if (Model.Any(s => s.Authentication == AuthenticationKind.EntraObo && !string.IsNullOrWhiteSpace(s.Scope)))
+    {
+        <form asp-action="ReauthenticateAll" method="post">
+            <button type="submit">Re-authenticate all servers</button>
+        </form>
+    }
+
     <table>
         <thead>
         <tr>

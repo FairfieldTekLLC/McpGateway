@@ -59,6 +59,41 @@ public sealed class ConnectionsController(GatewayDb db, ILogger<ConnectionsContr
         return Challenge(properties, AuthSchemes.OpenIdConnect);
     }
 
+    /// <summary>
+    /// Starts a single interactive Entra sign-in that requests the scopes of every enabled per-user (Entra) server,
+    /// so one consent and sign-in covers all of them. Tokens are stored in the user's token cache on return.
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ReauthenticateAll(CancellationToken ct)
+    {
+        var scopeLists = await db.Servers.AsNoTracking()
+            .Where(s => s.Enabled && s.Authentication == AuthenticationKind.EntraObo && s.Scope != null)
+            .Select(s => s.Scope!)
+            .ToListAsync(ct);
+
+        var scopes = scopeLists
+            .SelectMany(s => s.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        if (scopes.Length == 0)
+        {
+            TempData["ConnectionsMessage"] = "No enabled servers use per-user sign-in, so there is nothing to re-authenticate.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var properties = new AuthenticationProperties
+        {
+            RedirectUri = Url.Action(nameof(Index), "Connections")
+        };
+        properties.SetParameter(OpenIdConnectChallengeProperties.ScopeKey, scopes);
+        properties.SetParameter(OpenIdConnectChallengeProperties.PromptKey, "select_account");
+
+        logger.LogInformation("User {User} is re-authenticating to all MCP servers ({ScopeCount} scopes).", User.Identity?.Name, scopes.Length);
+        return Challenge(properties, AuthSchemes.OpenIdConnect);
+    }
+
     /// <summary>One row on the connections page.</summary>
     public sealed record ConnectionItem(int Id, string Name, string Endpoint, AuthenticationKind Authentication, string? Scope);
 }
